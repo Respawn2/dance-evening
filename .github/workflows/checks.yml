@@ -99,8 +99,8 @@ jobs:
           failed=0
           for file in docs/**/*.mmd; do
             echo "== $file"
-            npx --yes @mermaid-js/mermaid-cli -i "$file" -o "/tmp/$(basename "$file").svg" \
-              || { echo "НЕ ОТРИСОВЫВАЕТСЯ: $file"; failed=1; }
+            npx --yes @mermaid-js/mermaid-cli -p <(echo '{"args":["--no-sandbox"]}') -i "$file" -o "/tmp/$(basename "$file").svg" \ || { echo "НЕ ОТРИСОВЫВАЕТСЯ: $file"; failed=1; }
+
           done
           exit $failed
 
