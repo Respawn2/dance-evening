@@ -21,7 +21,12 @@ PolicyFor = Callable[[EveningCategory], RegistrationPolicy]
 
 
 class RegistrationService:
-    """Создаёт записи на вечера. Не знает ничего о HTTP и SQL."""
+    """Создаёт записи на вечера. Не знает ничего о HTTP и SQL.
+
+    Методы хранилищ асинхронные (ЛР 4А): обращение к базе — ожидание,
+    а не вычисление; сценарий ждёт вместе с ними, не зная о транзакции —
+    её границу держит корень композиции (UnitOfWork, ADR-0006).
+    """
 
     def __init__(
         self,
@@ -39,8 +44,8 @@ class RegistrationService:
         self._notifier = notifier
         self._policy_for = policy_for
 
-    def create(self, request: RegistrationRequest) -> Registration:
-        evening = self._evenings.get(request.evening_id)
+    async def create(self, request: RegistrationRequest) -> Registration:
+        evening = await self._evenings.get(request.evening_id)
         if evening is None:
             raise EveningNotFound(f"evening {request.evening_id} not found")
 
@@ -50,9 +55,9 @@ class RegistrationService:
         rules.require_evening_open(evening, now)
         rules.require_role_allowed(policy, request.dance_role)
         rules.require_not_registered_yet(
-            self._registrations.find_active(request.evening_id, request.user_id)
+            await self._registrations.find_active(request.evening_id, request.user_id)
         )
-        rules.require_seats_available(evening, self._registrations.count_active(evening.id))
+        rules.require_seats_available(evening, await self._registrations.count_active(evening.id))
 
         registration = Registration(
             id=self._ids.next_id(),
@@ -62,8 +67,8 @@ class RegistrationService:
             status=RegistrationStatus.ACTIVE,
             created_at=now,
         )
-        self._registrations.add(registration)
-        self._notify(registration)
+        await self._registrations.add(registration)
+        await self._notify(registration)
 
         structlog.get_logger().info(
             "registration_created",
@@ -72,10 +77,10 @@ class RegistrationService:
         )
         return registration
 
-    def _notify(self, registration: Registration) -> None:
+    async def _notify(self, registration: Registration) -> None:
         """AC-10.2: отказ доставки не отказывает запись — уведомление не часть агрегата."""
         try:
-            self._notifier.registration_created(registration.user_id, registration.id)
+            await self._notifier.registration_created(registration.user_id, registration.id)
         except Exception:
             structlog.get_logger().warning(
                 "registration_notification_failed",

@@ -2,16 +2,17 @@
 
 [![Проверки](https://github.com/USERNAME/dance-evening/actions/workflows/checks.yml/badge.svg)](https://github.com/USERNAME/dance-evening/actions/workflows/checks.yml)
 
-Платформа городских вечеров: единая афиша (танцы, стэндап, квизы), запись без
-переписки, публичный блок «Кто идёт», после вечера — отзывы, рейтинги и фотоотчёты.
-Танцевальные вечера — первый вертикальный сценарий: баланс ведущих и ведомых
-с динамической ценой на дефицитную роль.
+Вертикальная CRM для организаторов танцевальных и развлекательных вечеров:
+панель организатора, запись через публичную ссылку вечера без переписки,
+автоматический баланс ведущих и ведомых с динамической ценой, списки на входе,
+аналитика после вечера. Публичная афиша города — фаза 2 (пивот 0.6.0,
+[docs/pivot-notes.md](docs/pivot-notes.md)).
 
 Учебный проект по дисциплине «Технологии разработки программных систем»
 (ОмГТУ, 09.03.01). Выполняется в одиночку, по облегчённому процессу.
 
 Название репозитория (dance-evening) историческое: проект начинался с танцевальных
-вечеров и обобщён до любых городских вечеров по замечанию преподавателя.
+вечеров и прошёл пивот от агрегатора к CRM для их организаторов.
 
 ## Принцип
 
@@ -32,19 +33,23 @@
 uv sync                      # поставить зависимости по uv.lock
 cp .env.example .env         # создать локальную конфигурацию
 docker compose up -d db      # поднять только базу данных
+uv run alembic upgrade head  # применить миграции (схема ЛР 4А)
+psql "$DATABASE_URL" -f seeds/01_users.sql -f seeds/02_evenings.sql  # данные для разработки
 uv run python -m evenings    # запустить сервис
 ```
 
 Сервис доступен на `http://localhost:8080`, описание API — на
-`http://localhost:8080/docs`.
+`http://localhost:8080/docs`. Схема и данные переживают перезапуск сервиса
+(NFR-04): повторный запуск миграций и сидов не требуется — и то и другое
+идемпотентно.
 
-Запись на демо-вечер (существуют `evening-1`…`evening-4`, подробности — в
-описании API):
+Запись на демо-вечер из сидов (существуют `eeeeeeee-0000-4000-8000-000000000001`
+«Бачата в баре „Ленинград“» и `…0002` «Квиз-вечер», подробности — в описании API):
 
 ```bash
 curl -s -X POST localhost:8080/registrations \
   -H 'Content-Type: application/json' \
-  -d '{"evening_id":"evening-1","user_id":"u-1","dance_role":"follower"}'
+  -d '{"evening_id":"eeeeeeee-0000-4000-8000-000000000001","user_id":"u-1","dance_role":"follower"}'
 ```
 
 ### Полностью в контейнерах
@@ -58,7 +63,20 @@ curl http://localhost:8080/health
 
 ```bash
 uv run pytest                                              # весь набор
+uv run pytest --ignore=tests/integration                   # быстрые, без базы
+uv run pytest tests/integration                            # на PostgreSQL (docker compose up -d db)
 uv run pytest --cov=src/evenings --cov-report=term-missing  # с покрытием
+```
+
+Интеграционные тесты изолированы откатом транзакции: пересоздавать базу на каждый
+прогон не нужно. Адрес базы им сообщается переменной `INTEGRATION_DATABASE_URL`
+(по умолчанию `postgresql://evenings@127.0.0.1:5433/evenings` — как в compose).
+
+### Планы запросов
+
+```bash
+uv run python scripts/query_plans.py   # заполняет объём (50 000 вечеров) и
+                                      # снимает EXPLAIN в docs/architecture/query-plans.md
 ```
 
 ### Проверки качества
@@ -74,6 +92,7 @@ uv run mypy src/
 | Переменная | Обязательна | По умолчанию | Назначение |
 | --- | --- | --- | --- |
 | `DATABASE_URL` | да | — | Адрес PostgreSQL |
+| `USE_DATABASE` | нет | `true` | `false` — хранилище в памяти: быстрые тесты и запуск без базы |
 | `PORT` | нет | `8080` | Порт сервиса |
 | `LOG_LEVEL` | нет | `info` | `debug` / `info` / `warning` / `error` |
 | `ENVIRONMENT` | нет | `development` | `development` / `test` / `production`; вне разработки журнал — JSON |
@@ -89,16 +108,19 @@ uv run mypy src/
 | Файл | Что внутри |
 | --- | --- |
 | [docs/architecture/overview.md](docs/architecture/overview.md) | **Начните отсюда**: что за система, из чего состоит, какие решения приняты |
+| [docs/pivot-notes.md](docs/pivot-notes.md) | Причины пивота 0.6.0: агрегатор → CRM для организатора |
 | [docs/requirements.md](docs/requirements.md) | Стороны, требования с критериями приёмки, атрибуты качества, приоритизация |
 | [docs/traceability.md](docs/traceability.md) | Матрица: требование → решение → код → проверка |
 | [docs/adr/README.md](docs/adr/README.md) | Журнал архитектурных решений |
 | [docs/domain/event-storming.md](docs/domain/event-storming.md) | Модель предметной области: события, контексты, агрегаты, единый язык |
 | [docs/architecture/README.md](docs/architecture/README.md) | Диаграммы: контекст, контейнеры, сценарий, модель данных |
+| [docs/architecture/data-notes.md](docs/architecture/data-notes.md) | ЛР 4А: расхождения схемы с моделью, планы запросов, расширяй-затем-сжимай |
 | [docs/api/resources.md](docs/api/resources.md) | Ресурсы и операции REST API |
 | [docs/customer-journey-map.md](docs/customer-journey-map.md) | Карты пути клиента: боли и возможности |
 | [docs/user-story-map.md](docs/user-story-map.md) | Карта историй, позвоночник MVP, бэклог MoSCoW |
-| [docs/roadmap.md](docs/roadmap.md) | Вехи семестра |
+| [docs/roadmap.md](docs/roadmap.md) | Вехи семестра и правила сдачи курса |
 | [docs/gantt.md](docs/gantt.md) | План по неделям с параллельными работами, контрольные точки |
+| [docs/validation.md](docs/validation.md) | План валидации гипотезы: интервью с организаторами |
 | [docs/process.md](docs/process.md) | Процесс: зоны ответственности, DoR/DoD, ритм |
 | [docs/pipeline.md](docs/pipeline.md) | Конвейер проверок, ветвление, защита main |
 | [CHANGELOG.md](CHANGELOG.md) | Журнал изменений |
@@ -106,7 +128,8 @@ uv run mypy src/
 ## Разработка
 
 Изменения попадают в main только через pull request со squash merge и зелёными
-проверками конвейера. Ветки короткоживущие: `feature/…`, `docs/…`, `ci/…`,
-`fix/…` от свежего main; сообщения коммитов — Conventional Commits. Те же
-проверки запускаются и локально. Подробности: [docs/pipeline.md](docs/pipeline.md).
+проверками конвейера. Ветки короткоживущие и называются по лабораторным:
+`feature/lr4-data`, `feature/lr5-quality`, `docs/…`, `ci/…`, `fix/…` от свежего
+main; сообщения коммитов — Conventional Commits. Те же проверки запускаются
+и локально. Подробности: [docs/pipeline.md](docs/pipeline.md).
 Процесс и DoD — [docs/process.md](docs/process.md).

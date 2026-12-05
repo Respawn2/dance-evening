@@ -1,11 +1,9 @@
 """HTTP layer: translates requests into the scenario and errors into status codes."""
 
-from typing import Annotated
-
-from fastapi import APIRouter, Depends, HTTPException
+from fastapi import APIRouter, HTTPException, Request
 from pydantic import BaseModel, Field
 
-from evenings.api.dependencies import get_registration_service
+from evenings.api.dependencies import registration_service
 from evenings.domain.errors import (
     AlreadyRegistered,
     EveningAlreadyStarted,
@@ -20,7 +18,6 @@ from evenings.domain.models import (
     RegistrationRequest,
     UserId,
 )
-from evenings.services.registration_service import RegistrationService
 
 router = APIRouter(tags=["registrations"])
 
@@ -51,22 +48,29 @@ class RegistrationResponse(BaseModel):
 
 @router.post("/registrations", status_code=201, response_model=RegistrationResponse)
 async def create_registration(
+    request: Request,
     payload: CreateRegistrationRequest,
-    service: Annotated[RegistrationService, Depends(get_registration_service)],
 ) -> RegistrationResponse:
     # Путь без версии и user_id в теле запроса — временное устройство ЛР 3 и 4А:
     # версия /v1 и маркер доступа появятся в ЛР 4Б, тогда же путь меняется
     # и у HTTP-тестов.
-    try:
-        registration = service.create(
-            RegistrationRequest(
-                evening_id=EveningId(payload.evening_id),
-                user_id=UserId(payload.user_id),
-                dance_role=payload.dance_role or DanceRole.NONE,
+    # Хранилище запроса — контекст: UnitOfWork держит транзакцию (ADR-0006),
+    # MemoryStore закрывается молча; сценарий собирается на репозиториях
+    # хранилища внутри контекста — корень композиции в dependencies.py.
+    async with request.app.state.make_store() as store:
+        service = registration_service(store)
+        try:
+            registration = await service.create(
+                RegistrationRequest(
+                    evening_id=EveningId(payload.evening_id),
+                    user_id=UserId(payload.user_id),
+                    dance_role=payload.dance_role or DanceRole.NONE,
+                )
             )
-        )
-    except tuple(_STATUS_BY_ERROR) as error:
-        raise HTTPException(status_code=_STATUS_BY_ERROR[type(error)], detail=str(error)) from error
+        except tuple(_STATUS_BY_ERROR) as error:
+            raise HTTPException(
+                status_code=_STATUS_BY_ERROR[type(error)], detail=str(error)
+            ) from error
 
     return _to_response(registration)
 

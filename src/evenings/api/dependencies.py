@@ -2,49 +2,56 @@
 
 It belongs to the delivery layer: it wires FastAPI dependencies,
 and domain/ and services/ must not know about the framework (ADR-0003).
+
+С ЛР 4А сценарий собирается на хранилище PostgreSQL: пул живёт в состоянии
+приложения (lifespan, ADR-0006), а границу транзакции открывает обработчик
+контекстом UnitOfWork. Быстрые тесты по-прежнему собирают сценарий
+на хранилище в памяти: один MemoryStore на процесс, чтобы состояние
+переживало запросы.
 """
 
-from datetime import datetime
-from functools import lru_cache
-from typing import Annotated
+from __future__ import annotations
 
-from fastapi import Depends
+from collections.abc import AsyncIterator
+from contextlib import asynccontextmanager
+from typing import Any
 
 from evenings.adapters.in_memory_evening_repository import InMemoryEveningRepository
 from evenings.adapters.in_memory_registration_repository import (
     InMemoryRegistrationRepository,
 )
 from evenings.adapters.logging_notifier import LoggingNotifier
+from evenings.adapters.pool import UnitOfWork
 from evenings.adapters.system_clock import SystemClock, UuidIdGenerator
-from evenings.config import Settings, get_settings
-from evenings.domain.models import Capacity, Evening, EveningCategory, EveningId, TimeRange
 from evenings.services.policies import policy_for
 from evenings.services.registration_service import RegistrationService
 
 
-@lru_cache
-def _evenings() -> InMemoryEveningRepository:
-    """Single instance: in-memory storage must survive between requests.
+class MemoryStore:
+    """Быстрое хранилище для тестов: микросекунды против миллисекунд.
 
-    Seeded with demo evenings until the publishing scenario and PostgreSQL
-    arrive in ЛР 4; the seeding disappears together with this adapter.
+    Подписано под форму UnitOfWork (async-контекст с полями
+    evenings_repository и registrations_repository): корень композиции
+    выбирает хранилище, не меняя сценарий; «транзакция» в памяти —
+    сам объект, закрывается без действий.
     """
-    return InMemoryEveningRepository(_demo_evenings())
+
+    def __init__(self) -> None:
+        self.evenings_repository = InMemoryEveningRepository()
+        self.registrations_repository = InMemoryRegistrationRepository()
+
+    async def __aenter__(self) -> MemoryStore:
+        return self
+
+    async def __aexit__(self, exc_type: Any, exc: Any, tb: Any) -> None:
+        return None
 
 
-@lru_cache
-def _registrations() -> InMemoryRegistrationRepository:
-    """Single instance: in-memory storage must survive between requests."""
-    return InMemoryRegistrationRepository()
-
-
-def get_registration_service(
-    settings: Annotated[Settings, Depends(get_settings)],
-) -> RegistrationService:
-    """Build the scenario with the implementations chosen for this process."""
+def registration_service(store: MemoryStore | UnitOfWork) -> RegistrationService:
+    """Сценарий на репозиториях хранилища: форма общая, реализация — дело выбора."""
     return RegistrationService(
-        evenings=_evenings(),
-        registrations=_registrations(),
+        evenings=store.evenings_repository,
+        registrations=store.registrations_repository,
         clock=SystemClock(),
         ids=UuidIdGenerator(),
         notifier=LoggingNotifier(),
@@ -52,47 +59,51 @@ def get_registration_service(
     )
 
 
-def _demo_evenings() -> list[Evening]:
-    """Демо-вечера для запуска и тестов доставки; те же, что до рефакторинга."""
-    return [
-        Evening(
-            id=EveningId("evening-1"),
-            category=EveningCategory.DANCE,
-            title="Бачата в баре «Ленинград»",
-            interval=TimeRange(
-                _moment("2030-11-15T20:00:00+00:00"), _moment("2030-11-15T23:00:00+00:00")
-            ),
-            capacity=Capacity(40),
-        ),
-        Evening(
-            id=EveningId("evening-2"),
-            category=EveningCategory.QUIZ,
-            title="Квиз-вечер: музыка 90-х",
-            interval=TimeRange(
-                _moment("2030-11-18T19:00:00+00:00"), _moment("2030-11-18T22:00:00+00:00")
-            ),
-            capacity=Capacity(10),
-        ),
-        Evening(
-            id=EveningId("evening-3"),
-            category=EveningCategory.DANCE,
-            title="Сальса: открытый урок",
-            interval=TimeRange(
-                _moment("2020-01-01T20:00:00+00:00"), _moment("2020-01-01T23:00:00+00:00")
-            ),
-            capacity=Capacity(10),
-        ),
-        Evening(
-            id=EveningId("evening-4"),
-            category=EveningCategory.DANCE,
-            title="Меренге-вечеринка",
-            interval=TimeRange(
-                _moment("2030-11-20T20:00:00+00:00"), _moment("2030-11-20T23:00:00+00:00")
-            ),
-            capacity=Capacity(1),
-        ),
-    ]
+class StoreFactory:
+    """Фабрика хранилищ запроса: корень композиции решает один раз при старте.
+
+    PostgreSQL: каждый запрос открывает UnitOfWork на соединении из пула —
+    своя транзакция (ADR-0006). Память: один MemoryStore на процесс —
+    состояние переживает запросы, как раньше переживал кеш корня композиции.
+    """
+
+    def __init__(self, use_database: bool, database_url: str) -> None:
+        self._use_database = use_database
+        self._database_url = database_url
+        self._pool: Any = None
+        self._memory: MemoryStore | None = None
+
+    async def open(self) -> None:
+        if self._use_database:
+            from evenings.adapters.pool import create_pool
+
+            self._pool = create_pool(self._database_url)
+            await self._pool.open()
+
+    async def close(self) -> None:
+        if self._pool is not None:
+            await self._pool.close()
+
+    @asynccontextmanager
+    async def __call__(self) -> AsyncIterator[MemoryStore | UnitOfWork]:
+        if self._use_database:
+            async with UnitOfWork(self._pool) as unit_of_work:
+                yield unit_of_work
+        else:
+            if self._memory is None:
+                self._memory = MemoryStore()
+            yield self._memory
 
 
-def _moment(raw: str) -> datetime:
-    return datetime.fromisoformat(raw)
+def store_factory(use_database: bool, database_url: str) -> StoreFactory:
+    """Точка выбора хранилища для create_app."""
+    return StoreFactory(use_database, database_url)
+
+
+__all__ = [
+    "MemoryStore",
+    "StoreFactory",
+    "UnitOfWork",
+    "registration_service",
+    "store_factory",
+]

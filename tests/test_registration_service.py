@@ -1,4 +1,5 @@
 """The scenario, tested without a server and without a database."""
+# Тесты асинхронные: сценарий ожидает хранилище (ЛР 4А), ожидание — часть контракта.
 
 from datetime import UTC, datetime, timedelta
 
@@ -79,49 +80,49 @@ def _service(
     )
 
 
-def test_registration_gets_a_generated_id() -> None:
+async def test_registration_gets_a_generated_id() -> None:
     service, _ = _service(_evening())
 
-    registration = service.create(_request())
+    registration = await service.create(_request())
 
     assert registration.id == "r-1"
 
 
-def test_duplicate_registration_is_rejected() -> None:
+async def test_duplicate_registration_is_rejected() -> None:
     service, _ = _service(_evening())
-    service.create(_request(user="u-1"))
+    await service.create(_request(user="u-1"))
 
     with pytest.raises(AlreadyRegistered):
-        service.create(_request(user="u-1"))
+        await service.create(_request(user="u-1"))
 
 
-def test_last_seat_is_taken_exactly_once() -> None:
+async def test_last_seat_is_taken_exactly_once() -> None:
     """AC-04.3: при лимите 2 двое записываются, третий получает отказ."""
     service, _ = _service(_evening(capacity=2))
-    service.create(_request(user="u-1"))
-    service.create(_request(user="u-2", role=DanceRole.LEADER))
+    await service.create(_request(user="u-1"))
+    await service.create(_request(user="u-2", role=DanceRole.LEADER))
 
     with pytest.raises(EveningFull):
-        service.create(_request(user="u-3"))
+        await service.create(_request(user="u-3"))
 
 
-def test_dance_evening_rejects_missing_role() -> None:
+async def test_dance_evening_rejects_missing_role() -> None:
     """AC-04.5: на танцевальный вечер нужна роль в паре."""
     service, _ = _service(_evening())
 
     with pytest.raises(InvalidDanceRole):
-        service.create(_request(role=DanceRole.NONE))
+        await service.create(_request(role=DanceRole.NONE))
 
 
-def test_quiz_evening_rejects_a_role() -> None:
+async def test_quiz_evening_rejects_a_role() -> None:
     """AC-04.5: у квиза ролей в паре нет, передача роли отвергается."""
     service, _ = _service(_evening(category=EveningCategory.QUIZ))
 
     with pytest.raises(InvalidDanceRole):
-        service.create(_request(role=DanceRole.LEADER))
+        await service.create(_request(role=DanceRole.LEADER))
 
 
-def test_evening_is_open_a_minute_before_start() -> None:
+async def test_evening_is_open_a_minute_before_start() -> None:
     """Граница AC-04.6: за минуту до начала запись ещё открыта."""
     starts_at = datetime(2030, 11, 15, 20, 0, tzinfo=UTC)
     service, _ = _service(
@@ -129,10 +130,10 @@ def test_evening_is_open_a_minute_before_start() -> None:
         clock=FixedClock(starts_at - timedelta(minutes=1)),
     )
 
-    assert service.create(_request()).id == "r-1"
+    assert (await service.create(_request())).id == "r-1"
 
 
-def test_evening_is_closed_from_the_start_moment() -> None:
+async def test_evening_is_closed_from_the_start_moment() -> None:
     """Граница AC-05.2: в момент начала запись закрыта — полуоткрытый интервал."""
     starts_at = datetime(2030, 11, 15, 20, 0, tzinfo=UTC)
     service, _ = _service(
@@ -141,43 +142,43 @@ def test_evening_is_closed_from_the_start_moment() -> None:
     )
 
     with pytest.raises(EveningAlreadyStarted):
-        service.create(_request())
+        await service.create(_request())
 
 
-def test_user_is_notified() -> None:
+async def test_user_is_notified() -> None:
     """Spy in use: the outgoing action is the requirement itself (FR-10)."""
     service, notifier = _service(_evening())
 
-    registration = service.create(_request())
+    registration = await service.create(_request())
 
     assert notifier.notified == [(registration.user_id, registration.id)]
 
 
-def test_rejected_registration_does_not_notify() -> None:
+async def test_rejected_registration_does_not_notify() -> None:
     service, notifier = _service(_evening(capacity=1))
-    service.create(_request(user="u-1"))
+    await service.create(_request(user="u-1"))
 
     with pytest.raises(EveningFull):
-        service.create(_request(user="u-2"))
+        await service.create(_request(user="u-2"))
 
     assert len(notifier.notified) == 1
 
 
-def test_notification_failure_does_not_break_registration() -> None:
+async def test_notification_failure_does_not_break_registration() -> None:
     """AC-10.2: отказ доставки фиксируется, запись остаётся действующей."""
     service, failing = _service(_evening(), notifier=FailingNotifier())
 
-    registration = service.create(_request())
+    registration = await service.create(_request())
 
     assert registration.status == "active"
     assert isinstance(failing, FailingNotifier)
 
 
-def test_unknown_evening_is_rejected() -> None:
+async def test_unknown_evening_is_rejected() -> None:
     service, _ = _service(_evening())
 
     with pytest.raises(EveningNotFound):
-        service.create(_request(evening_id="nope"))
+        await service.create(_request(evening_id="nope"))
 
 
 @pytest.mark.parametrize(
@@ -190,7 +191,7 @@ def test_unknown_evening_is_rejected() -> None:
     ],
     ids=["dance-leader", "dance-without-role", "quiz-without-role", "quiz-with-role"],
 )
-def test_strategy_picks_roles_by_category(
+async def test_strategy_picks_roles_by_category(
     category: EveningCategory, role: DanceRole, rejected: bool
 ) -> None:
     """Strategy in use: the same request, the category decides the outcome."""
@@ -199,6 +200,6 @@ def test_strategy_picks_roles_by_category(
 
     if rejected:
         with pytest.raises(InvalidDanceRole):
-            service.create(request)
+            await service.create(request)
     else:
-        assert service.create(request).id == "r-1"
+        assert (await service.create(request)).id == "r-1"

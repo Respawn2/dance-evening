@@ -130,3 +130,10 @@ class Registration:
     dance_role: DanceRole
     status: RegistrationStatus
     created_at: datetime
+    place_no: int = 0
+    """Номер места вечера; назначается базой при вставке (AC-04.2).
+
+    0 — у записей, созданных вне базы (тестируемый дубль в памяти);
+    хранилище возвращает настоящий номер. Положительность проверяет
+    ограничение registrations_place_positive.
+    """

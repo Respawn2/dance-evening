@@ -33,16 +33,24 @@ erDiagram
         uuid user_id FK
         text dance_role "leader | follower | none — роль в паре, И-8"
         text status "active | confirmed | cancelled | withdrawn | arrived | no_show"
-        text withdraw_reason "обязательна для withdrawn — И-9"
-        uuid withdrawn_by FK "кто снял — И-9"
-        timestamptz ended_at "момент отмены, снятия или отметки"
+        int place_no "номер места вечера — гонка за последнее место закрыта базой (ЛР 4А)"
         timestamptz created_at
+    }
+
+    REGISTRATION_STATUS_CHANGES {
+        uuid id PK
+        uuid registration_id FK
+        text from_status
+        text to_status
+        text reason "обязательна для to_status = withdrawn — И-9"
+        uuid changed_by FK "автор перехода; ON DELETE SET NULL"
+        timestamptz changed_at
     }
 
     REVIEWS {
         uuid id PK
         uuid evening_id FK
-        uuid user_id FK
+        uuid user_id FK "уникальна с evening_id: один отзыв на вечер (ЛР 4А)"
         int rating "1..5 — И-12"
         text body "1..2000 символов — И-13"
         timestamptz created_at

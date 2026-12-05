@@ -99,7 +99,7 @@ jobs:
           failed=0
           for file in docs/**/*.mmd; do
             echo "== $file"
-            npx --yes @mermaid-js/mermaid-cli -p .puppeteer.json -i "$file" -o "/tmp/$(basename "$file").svg" \
+            npx --yes @mermaid-js/mermaid-cli -i "$file" -o "/tmp/$(basename "$file").svg" \
               || { echo "НЕ ОТРИСОВЫВАЕТСЯ: $file"; failed=1; }
           done
           exit $failed
@@ -123,14 +123,90 @@ jobs:
         run: uv run ruff check .
       - name: Типы
         run: uv run mypy src/
-      - name: Тесты с порогом покрытия
-        run: uv run pytest --cov=src/evenings --cov-report=term-missing --cov-fail-under=70
+      - name: Быстрые тесты с порогом покрытия
+        run: uv run pytest --ignore=tests/integration --cov=src/evenings --cov-report=term-missing --cov-fail-under=70
       - name: Граница слоёв (ADR-0003)
         run: |
           if grep -rn "fastapi\|asyncpg\|httpx" src/evenings/domain src/evenings/services; then
             echo "Предметная логика не должна зависеть от каркаса и драйверов"
             exit 1
           fi
+
+  migrations:
+    name: Миграции (ЛР 4А)
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    services:
+      postgres:
+        image: postgres:17-alpine
+        env:
+          POSTGRES_USER: evenings
+          POSTGRES_PASSWORD: evenings
+          POSTGRES_DB: evenings
+        ports:
+          - 5432:5432
+        options: >-
+          --health-cmd "pg_isready -U evenings"
+          --health-interval 5s
+          --health-timeout 5s
+          --health-retries 10
+    env:
+      DATABASE_URL: postgresql://evenings:evenings@localhost:5432/evenings
+    steps:
+      - name: Получить код
+        uses: actions/checkout@v4
+      - name: Установить uv
+        uses: astral-sh/setup-uv@v5
+        with:
+          enable-cache: true
+      - name: Поставить Python и зависимости по uv.lock
+        run: uv sync --frozen
+      - name: Пустая база поднимается до головы
+        run: uv run alembic upgrade head
+      - name: Полный откат и повторное применение
+        run: |
+          uv run alembic downgrade base
+          uv run alembic upgrade head
+      - name: Сиды идемпотентны
+        run: |
+          psql "$DATABASE_URL" -v ON_ERROR_STOP=1 -f seeds/01_users.sql -f seeds/02_evenings.sql
+          psql "$DATABASE_URL" -v ON_ERROR_STOP=1 -f seeds/01_users.sql -f seeds/02_evenings.sql
+
+  integration:
+    name: Интеграционные тесты (ЛР 4А)
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    services:
+      postgres:
+        image: postgres:17-alpine
+        env:
+          POSTGRES_USER: evenings
+          POSTGRES_PASSWORD: evenings
+          POSTGRES_DB: evenings
+        ports:
+          - 5432:5432
+        options: >-
+          --health-cmd "pg_isready -U evenings"
+          --health-interval 5s
+          --health-timeout 5s
+          --health-retries 10
+    env:
+      INTEGRATION_DATABASE_URL: postgresql://evenings:evenings@localhost:5432/evenings
+    steps:
+      - name: Получить код
+        uses: actions/checkout@v4
+      - name: Установить uv
+        uses: astral-sh/setup-uv@v5
+        with:
+          enable-cache: true
+      - name: Поставить Python и зависимости по uv.lock
+        run: uv sync --frozen
+      - name: Применить миграции и сида
+        run: |
+          DATABASE_URL="$INTEGRATION_DATABASE_URL" uv run alembic upgrade head
+          psql "$INTEGRATION_DATABASE_URL" -v ON_ERROR_STOP=1 -f seeds/01_users.sql -f seeds/02_evenings.sql
+      - name: Интеграционные тесты на PostgreSQL
+        run: uv run pytest tests/integration
 
   image:
     name: Образ контейнера

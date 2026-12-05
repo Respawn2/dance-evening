@@ -32,6 +32,15 @@ class Settings(BaseSettings):
 
     database_url: PostgresDsn
 
+    use_database: bool = Field(
+        default=True,
+        description=(
+            "Собирать ли хранилище на PostgreSQL (ЛР 4А). "
+            "False — хранилище в памяти: быстрые тесты и запуск без базы; "
+            "NFR-04 в этом режиме не выполняется и не проверяется"
+        ),
+    )
+
 
 @lru_cache
 def get_settings() -> Settings:
