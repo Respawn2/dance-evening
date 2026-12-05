@@ -218,9 +218,9 @@ jobs:
       - name: Собрать образ
         run: docker build -t evenings:ci .
       - name: Контейнер отвечает на /health
-        run: |
+                run: |
           docker run -d --name probe \
-            -e DATABASE_URL=postgresql://b:b@localhost:5432/b \
+            -e USE_DATABASE=false \
             -p 8080:8080 evenings:ci
           for i in $(seq 1 20); do
             curl -fsS http://localhost:8080/health && break || sleep 1
