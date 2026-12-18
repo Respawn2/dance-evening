@@ -102,6 +102,9 @@ def _evening(evening_id: str, capacity: int = 40, hour: int = 20) -> Evening:
         id=EveningId(evening_id),
         category=EveningCategory.DANCE,
         title="Бачата в баре «Ленинград»",
+        venue_name="Бар «Ленинград»",
+        price_leader_rub=700,
+        price_follower_rub=500,
         interval=TimeRange(starts, starts + timedelta(hours=3)),
         capacity=Capacity(capacity),
     )
