@@ -99,8 +99,8 @@ jobs:
           failed=0
           for file in docs/**/*.mmd; do
             echo "== $file"
-            npx --yes @mermaid-js/mermaid-cli -p <(echo '{"args":["--no-sandbox"]}') -i "$file" -o "/tmp/$(basename "$file").svg" \ || { echo "НЕ ОТРИСОВЫВАЕТСЯ: $file"; failed=1; }
-
+            npx --yes @mermaid-js/mermaid-cli -i "$file" -o "/tmp/$(basename "$file").svg" \
+              || { echo "НЕ ОТРИСОВЫВАЕТСЯ: $file"; failed=1; }
           done
           exit $failed
 
@@ -220,8 +220,7 @@ jobs:
       - name: Контейнер отвечает на /health
         run: |
           docker run -d --name probe \
-            --network=host \
-            -e DATABASE_URL=postgresql://evenings:evenings@127.0.0.1:5433/evenings \
+            -e DATABASE_URL=postgresql://b:b@localhost:5432/b \
             -p 8080:8080 evenings:ci
           for i in $(seq 1 20); do
             curl -fsS http://localhost:8080/health && break || sleep 1
