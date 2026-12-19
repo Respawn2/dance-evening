@@ -6,7 +6,7 @@
 """
 
 import json
-
+from starlette.exceptions import HTTPException as StarletteHTTPException
 import structlog
 from fastapi import FastAPI, Request
 from fastapi.exceptions import RequestValidationError
@@ -79,6 +79,23 @@ def problem(
 
 def register_error_handlers(app: FastAPI) -> None:
     """Зарегистрировать обработчики единого формата на приложении."""
+
+    @app.exception_handler(StarletteHTTPException)
+    async def _http(request: Request, error: StarletteHTTPException) -> JSONResponse:
+        if error.status_code == 400:
+            return problem(
+                request, 400, "bad-request",
+                "Тело запроса не разобрано",
+                detail="Ожидался корректный JSON",
+            )
+        if error.status_code == 405:
+            return problem(
+                request, 405, "method-not-allowed",
+                "Метод не поддерживается",
+            )
+        return problem(
+            request, error.status_code, "http-error", str(error.detail),
+        )
 
     @app.exception_handler(DomainError)
     async def _domain(request: Request, error: DomainError) -> JSONResponse:

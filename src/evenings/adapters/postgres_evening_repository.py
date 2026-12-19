@@ -15,6 +15,7 @@ from evenings.domain.models import (
     EveningId,
     EveningStatus,
     TimeRange,
+    UserId,
 )
 
 _INSERT = """
@@ -26,7 +27,7 @@ _INSERT = """
 """
 
 _SELECT_ANNOUNCED = """
-    SELECT id, category, title, venue_name, starts_at, ends_at, capacity,
+    SELECT id, organizer_id, category, title, venue_name, starts_at, ends_at, capacity,
            price_leader_rub, price_follower_rub, status
       FROM evenings
      WHERE status = 'announced' AND ($1::text IS NULL OR category = $1)
@@ -34,7 +35,7 @@ _SELECT_ANNOUNCED = """
 """
 
 _SELECT = """
-    SELECT id, category, title, venue_name, starts_at, ends_at, capacity,
+    SELECT id, organizer_id, category, title, venue_name, starts_at, ends_at, capacity,
            price_leader_rub, price_follower_rub, status
       FROM evenings
      WHERE id = $1
@@ -44,6 +45,7 @@ _SELECT = """
 def _row_to_evening(row: asyncpg.Record) -> Evening:
     return Evening(
         id=EveningId(str(row["id"])),
+        organizer_id=UserId(str(row["organizer_id"])),
         category=EveningCategory(row["category"]),
         title=row["title"],
         venue_name=row["venue_name"],

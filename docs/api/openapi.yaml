@@ -196,6 +196,8 @@ paths:
                 status: 409
                 instance: /v1/evenings
                 request_id: 3f1c8a92-7b44-4c1e-9d22-5a8e1f0c3b77
+        '400': {$ref: '#/components/responses/BadRequest'}
+        '415': {$ref: '#/components/responses/UnsupportedMediaType'}
         '422': {$ref: '#/components/responses/Validation'}
 
   /v1/evenings/{evening_id}:
