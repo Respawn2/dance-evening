@@ -84,17 +84,24 @@ def register_error_handlers(app: FastAPI) -> None:
     async def _http(request: Request, error: StarletteHTTPException) -> JSONResponse:
         if error.status_code == 400:
             return problem(
-                request, 400, "bad-request",
+                request,
+                400,
+                "bad-request",
                 "Тело запроса не разобрано",
                 detail="Ожидался корректный JSON",
             )
         if error.status_code == 405:
             return problem(
-                request, 405, "method-not-allowed",
+                request,
+                405,
+                "method-not-allowed",
                 "Метод не поддерживается",
             )
         return problem(
-            request, error.status_code, "http-error", str(error.detail),
+            request,
+            error.status_code,
+            "http-error",
+            str(error.detail),
         )
 
     @app.exception_handler(DomainError)
