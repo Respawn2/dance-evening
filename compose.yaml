@@ -24,6 +24,8 @@ services:
       POSTGRES_USER: evenings
       POSTGRES_PASSWORD: evenings
       POSTGRES_DB: evenings
+    ports:
+      - "5432:5432"
     volumes:
       - pgdata:/var/lib/postgresql/data
     healthcheck:
@@ -32,10 +34,6 @@ services:
       timeout: 3s
       retries: 10
       start_period: 5s
-    # Порт наружу не публикуется: сервис обращается к базе по внутренней сети.
-    # Для подключения клиентом с машины раскомментируйте строки ниже.
-    # ports:
-    #   - "5432:5432"
 
 volumes:
   pgdata:
