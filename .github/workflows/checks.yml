@@ -250,6 +250,20 @@ jobs:
     name: Образ контейнера
     runs-on: ubuntu-latest
     timeout-minutes: 15
+    services:
+      postgres:
+        image: postgres:17-alpine
+        env:
+          POSTGRES_USER: evenings
+          POSTGRES_PASSWORD: evenings
+          POSTGRES_DB: evenings
+        ports:
+          - 5432:5432
+        options: >-
+          --health-cmd "pg_isready -U evenings"
+          --health-interval 5s
+          --health-timeout 5s
+          --health-retries 10
     steps:
       - name: Получить код
         uses: actions/checkout@v4
@@ -258,7 +272,8 @@ jobs:
       - name: Контейнер отвечает на /health
         run: |
           docker run -d --name probe \
-            -e DATABASE_URL=postgresql://b:b@localhost:5432/b \
+            --add-host host.docker.internal:host-gateway \
+            -e DATABASE_URL=postgresql://evenings:evenings@host.docker.internal:5432/evenings \
             -p 8080:8080 evenings:ci
           for i in $(seq 1 20); do
             curl -fsS http://localhost:8080/health && break || sleep 1
