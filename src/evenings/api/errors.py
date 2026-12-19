@@ -102,18 +102,18 @@ def register_error_handlers(app: FastAPI) -> None:
 
     @app.exception_handler(RequestValidationError)
     async def _validation(request: Request, error: RequestValidationError) -> JSONResponse:
-        # Тело не в JSON: FastAPI отвергает до разбора — это 415, не 422
-        if any(
-            item.get("type") == "json_invalid"
-            or (
-                item.get("type") == "missing"
-                and request.headers.get("content-type", "").startswith("text/")
+        errors = error.errors()
+        # Сначала проверяем именно битый JSON -> 400
+        if any(item.get("type") == "json_invalid" for item in errors):
+            return problem(
+                request,
+                400,
+                "bad-request",
+                "Тело запроса не разобрано",
+                detail="Ожидался корректный JSON",
             )
-            for item in error.errors()
-        ) or (
-            request.headers.get("content-type", "").startswith("text/")
-            and any(item.get("type") == "string_type" for item in error.errors())
-        ):
+        # Если пришёл text/* -> 415
+        if request.headers.get("content-type", "").startswith("text/"):
             return problem(
                 request,
                 415,
@@ -129,7 +129,7 @@ def register_error_handlers(app: FastAPI) -> None:
             detail="Проверьте перечисленные поля",
             errors=[
                 {"field": ".".join(str(p) for p in item["loc"][1:]), "message": item["msg"]}
-                for item in error.errors()
+                for item in errors
             ],
         )
 
