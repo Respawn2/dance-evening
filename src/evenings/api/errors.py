@@ -59,6 +59,7 @@ def problem(
     slug: str,
     title: str,
     detail: str | None = None,
+    headers: dict[str, str] | None = None,
     **extra: object,
 ) -> JSONResponse:
     """Собрать ответ-проблему; поле errors передаётся через extra."""
@@ -91,11 +92,13 @@ def register_error_handlers(app: FastAPI) -> None:
                 detail="Ожидался корректный JSON",
             )
         if error.status_code == 405:
+            headers = getattr(error, "headers", None) or {}
             return problem(
                 request,
                 405,
                 "method-not-allowed",
                 "Метод не поддерживается",
+                headers=headers,
             )
         return problem(
             request,
