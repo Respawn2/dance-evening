@@ -5,10 +5,10 @@
 
 | Пользователь | Почта | Пароль | Роль |
 | --- | --- | --- | --- |
-| Алиса | alice@example.com | dance-evening-2026 | visitor |
-| Борис | bob@example.com | dance-evening-2026 | visitor |
-| Ольга | olga@example.com | organizer-pass-2026 | organizer |
-| Павел | pavel@example.com | organizer-pass-2026 | organizer |
+| Алиса | <alice@example.com> | dance-evening-2026 | visitor |
+| Борис | <bob@example.com> | dance-evening-2026 | visitor |
+| Ольга | <olga@example.com> | organizer-pass-2026 | organizer |
+| Павел | <pavel@example.com> | organizer-pass-2026 | organizer |
 
 Хеши вычислены командой:
 
