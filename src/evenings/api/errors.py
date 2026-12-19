@@ -6,11 +6,12 @@
 """
 
 import json
-from starlette.exceptions import HTTPException as StarletteHTTPException
+
 import structlog
 from fastapi import FastAPI, Request
 from fastapi.exceptions import RequestValidationError
 from fastapi.responses import JSONResponse
+from starlette.exceptions import HTTPException as StarletteHTTPException
 
 from evenings.api.middleware import REQUEST_ID_HEADER
 from evenings.api.security import _Forbidden, _NoToken
