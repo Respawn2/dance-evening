@@ -430,8 +430,12 @@ components:
       type: object
       required: [access_token, refresh_token, expires_in]
       properties:
-        access_token: {type: string, description: Маркер доступа, 15 минут.}
-        refresh_token: {type: string, description: Обновляющий маркер, 7 дней.}
+        access_token:
+          type: string
+          description: Маркер доступа, 15 минут.
+        refresh_token:
+          type: string
+          description: Обновляющий маркер, 7 дней.
         expires_in:
           type: integer
           description: Срок маркера доступа в секундах (900).
