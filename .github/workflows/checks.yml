@@ -88,10 +88,6 @@ jobs:
     steps:
       - name: Получить код
         uses: actions/checkout@v4
-      - name: Установить Node.js
-        uses: actions/setup-node@v4
-        with:
-          node-version: '22'
       - name: Отрисовать каждую диаграмму
         run: |
           set -euo pipefail
@@ -99,7 +95,8 @@ jobs:
           failed=0
           for file in docs/**/*.mmd; do
             echo "== $file"
-            npx --yes @mermaid-js/mermaid-cli -i "$file" -o "/tmp/$(basename "$file").svg" \
+            docker run --rm -v "$PWD:/data" minlag/mermaid-cli \
+              -i "/data/$file" -o "/tmp/$(basename "$file").svg" \
               || { echo "НЕ ОТРИСОВЫВАЕТСЯ: $file"; failed=1; }
           done
           exit $failed
