@@ -3,6 +3,9 @@ openapi: 3.1.0
 info:
   title: Evenings API
   version: 1.0.0
+  license:
+    name: Учебный проект
+    url: https://opensource.org/licenses/MIT
   description: |
     CRM для организаторов вечеров: афиша, записи, баланс ролей,
     составы и отмена.
@@ -16,8 +19,8 @@ info:
     (афиша, страница вечера, состав) выключают защиту явно.
 
 servers:
-  - url: http://localhost:8080
-    description: Локальная разработка
+  - url: https://api.evenings.example
+    description: Учебный стенд
 
 security:
   - bearerAuth: []
@@ -430,8 +433,12 @@ components:
       type: object
       required: [access_token, refresh_token, expires_in]
       properties:
-        access_token: {type: string, description: Маркер доступа, 15 минут.}
-        refresh_token: {type: string, description: Обновляющий маркер, 7 дней.}
+        access_token:
+          type: string
+          description: Маркер доступа, 15 минут.
+        refresh_token:
+          type: string
+          description: Обновляющий маркер, 7 дней.
         expires_in:
           type: integer
           description: Срок маркера доступа в секундах (900).
