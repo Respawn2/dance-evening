@@ -1,0 +1,659 @@
+openapi: 3.1.0
+
+info:
+  title: Evenings API
+  version: 1.0.0
+  license:
+    name: Учебный проект
+    url: https://opensource.org/licenses/MIT
+  description: |
+    CRM для организаторов вечеров: афиша, записи, баланс ролей,
+    составы и отмена.
+
+    Правила совместимости и порядок изменения — docs/api/README.md.
+    Все ошибки — RFC 9457 (application/problem+json) с полем request_id,
+    совпадающим с заголовком X-Request-Id и записью в журнале.
+    Служебные пути /health и /version — вне версии API и вне описания.
+
+    Защита по умолчанию: каждая операция требует маркер, открытые
+    (афиша, страница вечера, состав) выключают защиту явно.
+
+servers:
+  - url: https://api.evenings.example
+    description: Учебный стенд
+
+security:
+  - bearerAuth: []
+
+tags:
+  - name: auth
+    description: Выдача и обновление маркеров.
+  - name: evenings
+    description: Афиша и вечера.
+  - name: registrations
+    description: Записи на вечера.
+
+paths:
+  /v1/auth/token:
+    post:
+      tags: [auth]
+      operationId: issueTokens
+      summary: Получить маркеры по почте и паролю
+      security: []
+      description: |
+        Одно и то же сообщение для «пользователя нет» и «пароль неверен»:
+        перебором не узнать, какие адреса зарегистрированы.
+
+        Предел частоты: 5 попыток в минуту с одного адреса; сверх — 429
+        с заголовком Retry-After.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: {$ref: '#/components/schemas/Credentials'}
+            example: {email: alice@example.com, password: '<учебный пароль>'}
+      responses:
+        '200':
+          description: Маркер доступа и обновляющий маркер
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/TokenPair'}
+              example:
+                access_token: 'eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.eyJzdWIiOi…'
+                refresh_token: 'eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.eyJzdWIiOi…'
+                expires_in: 900
+        '400': {$ref: '#/components/responses/BadRequest'}
+        '415': {$ref: '#/components/responses/UnsupportedMediaType'}
+        '401': {$ref: '#/components/responses/Unauthorized'}
+        '422': {$ref: '#/components/responses/Validation'}
+        '429': {$ref: '#/components/responses/TooManyRequests'}
+
+  /v1/auth/refresh:
+    post:
+      tags: [auth]
+      operationId: refreshTokens
+      summary: Обновить маркер доступа
+      security: []
+      description: |
+        Обновляющий маркер (typ = refresh) меняется на новую пару маркеров.
+        Маркер доступа вместо обновляющего — 401: вид маркера проверяется.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: {$ref: '#/components/schemas/RefreshRequest'}
+            example:
+              refresh_token: 'eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.eyJ0eXAiOi…'
+      responses:
+        '200':
+          description: Новая пара маркеров
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/TokenPair'}
+              example:
+                access_token: 'eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.eyJzdWIiOi…'
+                refresh_token: 'eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.eyJ0eXAiOi…'
+                expires_in: 900
+        '400': {$ref: '#/components/responses/BadRequest'}
+        '415': {$ref: '#/components/responses/UnsupportedMediaType'}
+        '401': {$ref: '#/components/responses/Unauthorized'}
+        '422': {$ref: '#/components/responses/Validation'}
+        '429': {$ref: '#/components/responses/TooManyRequests'}
+
+  /v1/evenings:
+    get:
+      tags: [evenings]
+      operationId: listEvenings
+      summary: Афиша вечеров
+      security: []
+      description: |
+        Публичная афиша: анонсированные вечера по дате, 20 на странице.
+        Категория — необязательный фильтр.
+      parameters:
+        - name: category
+          in: query
+          required: false
+          schema: {type: string, enum: [dance, standup, quiz, concert, games]}
+          description: Фильтр по категории вечера.
+        - name: limit
+          in: query
+          required: false
+          schema: {type: integer, minimum: 1, maximum: 100, default: 20}
+          description: Число вечеров на странице.
+      responses:
+        '200':
+          description: Страница афиши
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [items]
+                properties:
+                  items:
+                    type: array
+                    items: {$ref: '#/components/schemas/EveningSummary'}
+              example:
+                items:
+                  - id: eeeeeeee-0000-4000-8000-000000000001
+                    category: dance
+                    title: Бачата в баре «Ленинград»
+                    venue_name: Бар «Ленинград»
+                    starts_at: '2030-12-05T17:00:00Z'
+                    ends_at: '2030-12-05T20:00:00Z'
+                    status: announced
+                    price_leader_rub: 700
+                    price_follower_rub: 500
+        '422': {$ref: '#/components/responses/Validation'}
+    post:
+      tags: [evenings]
+      operationId: createEvening
+      summary: Создать вечер
+      description: |
+        FR-03. Только организатор (право organizer в маркере; 403 для visitor).
+
+        Пересечение с другим вечером этого организатора — 409: ограничение
+        исключения evenings_no_organizer_overlap. Организатор берётся из
+        маркера, а не из тела (AC-03.2).
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: {$ref: '#/components/schemas/CreateEveningRequest'}
+            example:
+              category: dance
+              title: Бачата в баре «Ленинград»
+              venue_name: Бар «Ленинград»
+              starts_at: '2030-12-05T17:00:00Z'
+              ends_at: '2030-12-05T20:00:00Z'
+              capacity: 40
+              price_leader_rub: 700
+              price_follower_rub: 500
+      responses:
+        '201':
+          description: Вечер создан
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/EveningFull'}
+              example:
+                id: eeeeeeee-0000-4000-8000-000000000099
+                category: dance
+                title: Бачата в баре «Ленинград»
+                venue_name: Бар «Ленинград»
+                starts_at: '2030-12-05T17:00:00Z'
+                ends_at: '2030-12-05T20:00:00Z'
+                status: announced
+                organizer_id: aaaaaaaa-aaaa-aaaa-aaaa-aaaaaaaaaaa3
+                capacity: 40
+                price_leader_rub: 700
+                price_follower_rub: 500
+        '401': {$ref: '#/components/responses/Unauthorized'}
+        '403': {$ref: '#/components/responses/Forbidden'}
+        '409':
+          description: Пересечение с другим вечером организатора.
+          content:
+            application/problem+json:
+              schema: {$ref: '#/components/schemas/Problem'}
+              example:
+                type: https://api.evenings.example/problems/organizer-overlap
+                title: Вечера организатора пересекаются
+                status: 409
+                instance: /v1/evenings
+                request_id: 3f1c8a92-7b44-4c1e-9d22-5a8e1f0c3b77
+        '422': {$ref: '#/components/responses/Validation'}
+
+  /v1/evenings/{evening_id}:
+    get:
+      tags: [evenings]
+      operationId: getEvening
+      summary: Вечер с текущими ценами и балансом
+      security: []
+      description: |
+        FR-02, FR-07. Публичная страница вечера: текущая цена дефицитной роли
+        входит в ответ — отдельной операции цены нет, иначе цена и состав
+        смогли бы разойтись (решение resources.md).
+      parameters:
+        - $ref: '#/components/parameters/EveningId'
+      responses:
+        '200':
+          description: Вечер
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/EveningFull'}
+              example:
+                id: eeeeeeee-0000-4000-8000-000000000001
+                category: dance
+                title: Бачата в баре «Ленинград»
+                venue_name: Бар «Ленинград»
+                starts_at: '2030-12-05T17:00:00Z'
+                ends_at: '2030-12-05T20:00:00Z'
+                status: announced
+                organizer_id: aaaaaaaa-aaaa-aaaa-aaaa-aaaaaaaaaaa3
+                capacity: 40
+                price_leader_rub: 700
+                price_follower_rub: 500
+        '404': {$ref: '#/components/responses/NotFound'}
+        '422': {$ref: '#/components/responses/Validation'}
+
+  /v1/evenings/{evening_id}/attendance:
+    get:
+      tags: [evenings]
+      operationId: getAttendance
+      summary: Состав «Кто идёт»
+      security: []
+      description: |
+        FR-06. Публичный состав записей с ролями и счётчиками; ники —
+        публичная информация вечера (решение конфликта К-2).
+      parameters:
+        - $ref: '#/components/parameters/EveningId'
+      responses:
+        '200':
+          description: Состав и счётчики
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/AttendanceResponse'}
+              example:
+                counts: {leaders: 3, followers: 2, total: 5}
+                participants:
+                  - {nickname: Алиса, dance_role: follower}
+                  - {nickname: Борис, dance_role: leader}
+        '404': {$ref: '#/components/responses/NotFound'}
+        '422': {$ref: '#/components/responses/Validation'}
+
+  /v1/evenings/{evening_id}/registrations:
+    post:
+      tags: [registrations]
+      operationId: createRegistration
+      summary: Записаться на вечер
+      description: |
+        FR-04. Посетитель записывается сам: user берётся из маркера,
+        user_id в теле игнорируется и отвергается (422) — массовое
+        присвоение (AC-04.2).
+
+        Идемпотентность: заголовок Idempotency-Key; повтор того же ключа
+        с тем же телом возвращает ту же запись (200), с другим телом — 422.
+
+        Баланс: 409 при достижении порога дисбаланса не возвращается —
+        запись проходит, цена выравнивается (FR-07).
+      parameters:
+        - $ref: '#/components/parameters/EveningId'
+        - $ref: '#/components/parameters/IdempotencyKey'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: {$ref: '#/components/schemas/CreateRegistrationRequest'}
+            example: {dance_role: follower}
+      responses:
+        '201':
+          description: Запись создана
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/RegistrationResponse'}
+              example:
+                id: 11111111-1111-4111-8111-111111111111
+                evening_id: eeeeeeee-0000-4000-8000-000000000001
+                user_id: aaaaaaaa-aaaa-aaaa-aaaa-aaaaaaaaaaa1
+                dance_role: follower
+                status: active
+        '200':
+          description: Повтор ключа идемпотентности с тем же телом — та же запись.
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/RegistrationResponse'}
+              example:
+                id: 11111111-1111-4111-8111-111111111111
+                evening_id: eeeeeeee-0000-4000-8000-000000000001
+                user_id: aaaaaaaa-aaaa-aaaa-aaaa-aaaaaaaaaaa1
+                dance_role: follower
+                status: active
+        '401': {$ref: '#/components/responses/Unauthorized'}
+        '404': {$ref: '#/components/responses/NotFound'}
+        '409':
+          description: |
+            Лимит мест исчерпан; уже записан; вечер начался.
+            Различаются полем type.
+          content:
+            application/problem+json:
+              schema: {$ref: '#/components/schemas/Problem'}
+              examples:
+                вечер полон:
+                  value:
+                    type: https://api.evenings.example/problems/evening-full
+                    title: Мест нет
+                    status: 409
+                    instance: /v1/evenings/eeeeeeee-0000-4000-8000-000000000001/registrations
+                    request_id: 3f1c8a92-7b44-4c1e-9d22-5a8e1f0c3b77
+                уже записан:
+                  value:
+                    type: https://api.evenings.example/problems/already-registered
+                    title: Уже есть активная запись
+                    status: 409
+                    instance: /v1/evenings/eeeeeeee-0000-4000-8000-000000000001/registrations
+                    request_id: 3f1c8a92-7b44-4c1e-9d22-5a8e1f0c3b77
+        '422': {$ref: '#/components/responses/Validation'}
+
+  /v1/registrations/{registration_id}/cancellation:
+    post:
+      tags: [registrations]
+      operationId: cancelRegistration
+      summary: Отмена или снятие записи
+      description: |
+        FR-05, FR-21. Один обработчик на оба события: посетитель отменяет
+        свою запись (причина не обязательна), организатор снимает любую —
+        причина обязательна (AC-21.2). Чужая запись — 404, не 403:
+        ответ не должен подтверждать её существование.
+      parameters:
+        - $ref: '#/components/parameters/RegistrationId'
+        - $ref: '#/components/parameters/IdempotencyKey'
+      requestBody:
+        content:
+          application/json:
+            schema: {$ref: '#/components/schemas/CancellationRequest'}
+            example: {reason: 'не смогу прийти'}
+      responses:
+        '201':
+          description: Запись прекращена (статус cancelled или withdrawn).
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/RegistrationResponse'}
+              example:
+                id: 11111111-1111-4111-8111-111111111111
+                evening_id: eeeeeeee-0000-4000-8000-000000000001
+                user_id: aaaaaaaa-aaaa-aaaa-aaaa-aaaaaaaaaaa1
+                dance_role: follower
+                status: cancelled
+        '401': {$ref: '#/components/responses/Unauthorized'}
+        '404': {$ref: '#/components/responses/NotFound'}
+        '409':
+          description: Запись уже прекращена или вечер начался.
+          content:
+            application/problem+json:
+              schema: {$ref: '#/components/schemas/Problem'}
+              example:
+                type: https://api.evenings.example/problems/registration-not-active
+                title: Запись уже прекращена
+                status: 409
+                instance: /v1/registrations/11111111-1111-4111-8111-111111111111/cancellation
+                request_id: 3f1c8a92-7b44-4c1e-9d22-5a8e1f0c3b77
+        '422': {$ref: '#/components/responses/Validation'}
+components:
+
+  securitySchemes:
+    bearerAuth:
+      type: http
+      scheme: bearer
+      bearerFormat: JWT
+      description: |
+        Маркер доступа из POST /v1/auth/token. Обновляющий маркер
+        здесь не принимается (проверка поля typ).
+
+  schemas:
+    Problem:
+      title: Проблема (RFC 9457)
+      description: Единый формат любой ошибки API.
+      type: object
+      required: [type, title, status, instance, request_id]
+      properties:
+        type:
+          type: string
+          description: Машиночитаемый адрес вида проблемы.
+          examples: ["https://api.evenings.example/problems/evening-not-found"]
+        title:
+          type: string
+          examples: ["Вечер не найден"]
+        status:
+          type: integer
+          examples: [404]
+        detail:
+          type: string
+          description: Человекочитаемое пояснение; в ответе 500 отсутствует.
+        instance:
+          type: string
+          description: Путь запроса, породившего ошибку.
+        request_id:
+          type: string
+          description: Совпадает с заголовком X-Request-Id и записью в журнале.
+        errors:
+          type: array
+          description: Поля, не прошедшие проверку (только 422).
+          items:
+            type: object
+            properties:
+              field: {type: string}
+              message: {type: string}
+
+    Credentials:
+      type: object
+      required: [email, password]
+      properties:
+        email: {type: string, format: email, maxLength: 320}
+        password: {type: string, minLength: 8, maxLength: 128}
+
+    TokenPair:
+      type: object
+      required: [access_token, refresh_token, expires_in]
+      properties:
+        access_token:
+          type: string
+          description: Маркер доступа, 15 минут.
+        refresh_token:
+          type: string
+          description: Обновляющий маркер, 7 дней.
+        expires_in:
+          type: integer
+          description: Срок маркера доступа в секундах (900).
+          examples: [900]
+
+    RefreshRequest:
+      type: object
+      required: [refresh_token]
+      properties:
+        refresh_token: {type: string, minLength: 20}
+
+    Role:
+      type: string
+      enum: [visitor, organizer]
+      description: Роль из маркера доступа; повышение прав через тело запрещено.
+
+    EveningSummary:
+      type: object
+      required: [id, category, title, venue_name, starts_at, ends_at, status, price_leader_rub, price_follower_rub]
+      properties:
+        id: {type: string, format: uuid}
+        category: {type: string, enum: [dance, standup, quiz, concert, games]}
+        title: {type: string, maxLength: 200}
+        venue_name: {type: string, maxLength: 200}
+        starts_at: {type: string, format: date-time}
+        ends_at: {type: string, format: date-time}
+        status: {type: string, enum: [announced, running, finished, cancelled]}
+        price_leader_rub: {type: integer, minimum: 0}
+        price_follower_rub: {type: integer, minimum: 0}
+
+    AttendanceCounts:
+      type: object
+      required: [leaders, followers, total]
+      properties:
+        leaders: {type: integer, minimum: 0}
+        followers: {type: integer, minimum: 0}
+        total: {type: integer, minimum: 0}
+
+    AttendanceResponse:
+      type: object
+      required: [counts]
+      properties:
+        counts: {$ref: '#/components/schemas/AttendanceCounts'}
+        participants:
+          type: array
+          description: Состав «Кто идёт»; ники — публичная информация вечера.
+          items:
+            type: object
+            required: [nickname, dance_role]
+            properties:
+              nickname: {type: string}
+              dance_role:
+                type: [string, "null"]
+                enum: [leader, follower, null]
+
+    CreateEveningRequest:
+      type: object
+      required: [category, title, venue_name, starts_at, ends_at, capacity, price_leader_rub, price_follower_rub]
+      properties:
+        category: {type: string, enum: [dance, standup, quiz, concert, games]}
+        title: {type: string, minLength: 1, maxLength: 200}
+        venue_name: {type: string, minLength: 1, maxLength: 200}
+        starts_at: {type: string, format: date-time}
+        ends_at: {type: string, format: date-time}
+        capacity: {type: integer, minimum: 1, maximum: 1000}
+        price_leader_rub: {type: integer, minimum: 0}
+        price_follower_rub: {type: integer, minimum: 0}
+
+    EveningFull:
+      allOf:
+        - $ref: '#/components/schemas/EveningSummary'
+        - type: object
+          required: [organizer_id, capacity]
+          properties:
+            organizer_id: {type: string, format: uuid}
+            capacity: {type: integer, minimum: 1}
+
+    RegistrationResponse:
+      type: object
+      required: [id, evening_id, user_id, dance_role, status]
+      properties:
+        id: {type: string, format: uuid}
+        evening_id: {type: string, format: uuid}
+        user_id: {type: string, format: uuid}
+        dance_role:
+          type: [string, "null"]
+          enum: [leader, follower, null]
+          description: Роль в паре; null для нетанцевальных категорий.
+        status: {type: string, enum: [active, confirmed, cancelled, withdrawn, arrived, no_show]}
+
+    CreateRegistrationRequest:
+      type: object
+      required: [dance_role]
+      properties:
+        dance_role:
+          type: [string, "null"]
+          enum: [leader, follower, null]
+          description: Роль в паре; null для нетанцевальных категорий.
+
+    CancellationRequest:
+      type: object
+      description: Причина обязательна для организатора (снятие записи), посетителю не нужна.
+      properties:
+        reason: {type: string, minLength: 1, maxLength: 500}
+
+  responses:
+    Unauthorized:
+      description: Маркер отсутствует или недействителен.
+      content:
+        application/problem+json:
+          schema: {$ref: '#/components/schemas/Problem'}
+          example:
+            type: https://api.evenings.example/problems/unauthorized
+            title: Требуется маркер доступа
+            status: 401
+            instance: /v1/registrations
+            request_id: 3f1c8a92-7b44-4c1e-9d22-5a8e1f0c3b77
+
+    Forbidden:
+      description: Подлинность установлена, прав недостаточно.
+      content:
+        application/problem+json:
+          schema: {$ref: '#/components/schemas/Problem'}
+          example:
+            type: https://api.evenings.example/problems/forbidden
+            title: Недостаточно прав
+            status: 403
+            instance: /v1/evenings
+            request_id: 3f1c8a92-7b44-4c1e-9d22-5a8e1f0c3b77
+
+    NotFound:
+      description: Ресурс не найден или принадлежит другому пользователю.
+      content:
+        application/problem+json:
+          schema: {$ref: '#/components/schemas/Problem'}
+          example:
+            type: https://api.evenings.example/problems/evening-not-found
+            title: Вечер не найден
+            status: 404
+            instance: /v1/evenings/eeeeeeee-0000-4000-8000-000000000001
+            request_id: 3f1c8a92-7b44-4c1e-9d22-5a8e1f0c3b77
+
+    Validation:
+      description: Тело или параметры не прошли проверку.
+      content:
+        application/problem+json:
+          schema: {$ref: '#/components/schemas/Problem'}
+          example:
+            type: https://api.evenings.example/problems/validation-failed
+            title: Данные не прошли проверку
+            status: 422
+            instance: /v1/registrations
+            request_id: 3f1c8a92-7b44-4c1e-9d22-5a8e1f0c3b77
+            errors:
+              - field: dance_role
+                message: Value error, роль в паре нужна танцевальному вечеру
+
+    BadRequest:
+      description: Тело не разобрано (кодировка, синтаксис) или тип содержимого не JSON (415).
+      content:
+        application/problem+json:
+          schema: {$ref: '#/components/schemas/Problem'}
+          example:
+            type: https://api.evenings.example/problems/bad-request
+            title: Тело запроса не разобрано
+            status: 400
+            instance: /v1/evenings
+            request_id: 3f1c8a92-7b44-4c1e-9d22-5a8e1f0c3b77
+
+    UnsupportedMediaType:
+      description: Content-Type не application/json.
+      content:
+        application/problem+json:
+          schema: {$ref: '#/components/schemas/Problem'}
+          example:
+            type: https://api.evenings.example/problems/unsupported-media-type
+            title: Неверный тип содержимого
+            status: 415
+            instance: /v1/auth/token
+            request_id: 3f1c8a92-7b44-4c1e-9d22-5a8e1f0c3b77
+
+    TooManyRequests:
+      description: Превышен предел частоты (5 попыток входа в минуту с адреса).
+      headers:
+        Retry-After:
+          description: Секунд до следующей попытки.
+          schema: {type: integer, minimum: 1}
+      content:
+        application/problem+json:
+          schema: {$ref: '#/components/schemas/Problem'}
+          example:
+            type: https://api.evenings.example/problems/rate-limit-exceeded
+            title: Слишком много попыток
+            status: 429
+            instance: /v1/auth/token
+            request_id: 3f1c8a92-7b44-4c1e-9d22-5a8e1f0c3b77
+
+  parameters:
+    EveningId:
+      name: evening_id
+      in: path
+      required: true
+      schema: {type: string, format: uuid}
+      description: Идентификатор вечера из афиши.
+    RegistrationId:
+      name: registration_id
+      in: path
+      required: true
+      schema: {type: string, format: uuid}
+      description: Идентификатор записи.
+    IdempotencyKey:
+      name: Idempotency-Key
+      in: header
+      required: false
+      schema: {type: string, minLength: 1, maxLength: 128}
+      description: |
+        Ключ идемпотентности создания записи. Повтор с тем же телом —
+        та же запись (200); с другим телом — 422.

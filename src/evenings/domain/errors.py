@@ -30,3 +30,31 @@ class AlreadyRegistered(DomainError):
 
 class EveningFull(DomainError):
     """The evening has no seats left."""
+
+
+class InvalidCredentials(DomainError):
+    """Пользователь неизвестен или пароль неверен — сообщение одно на оба случая."""
+
+
+class RegistrationNotFound(DomainError):
+    """Записи нет или она чужая: ответ не должен подтверждать её существование."""
+
+
+class RegistrationNotActive(DomainError):
+    """Запись уже прекращена: повторная отмена или снятие невозможны."""
+
+
+class CancellationReasonRequired(DomainError):
+    """Организатор снимает запись с обязательной причиной (AC-21.2)."""
+
+
+class RateLimitExceeded(DomainError):
+    """Превышен предел частоты попыток входа."""
+
+
+class IdempotencyKeyReused(DomainError):
+    """Ключ идемпотентности уже использован с другим телом запроса."""
+
+
+class OrganizerOverlap(DomainError):
+    """Вечера одного организатора пересекаются во времени (AC-03.6)."""

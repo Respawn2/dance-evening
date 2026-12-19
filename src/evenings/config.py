@@ -3,7 +3,7 @@
 from functools import lru_cache
 from typing import Literal
 
-from pydantic import Field, PostgresDsn
+from pydantic import Field, PostgresDsn, SecretStr
 from pydantic_settings import BaseSettings, SettingsConfigDict
 
 LogLevel = Literal["debug", "info", "warning", "error"]
@@ -31,6 +31,16 @@ class Settings(BaseSettings):
     app_version: str = "0.0.0-dev"
 
     database_url: PostgresDsn
+
+    cors_allowed_origins: list[str] = Field(
+        default=["http://localhost:5173"],  # клиент ЛР 8 (Vite)
+        description="Источники, которым разрешён обмен с учётными данными",
+    )
+
+    jwt_secret: SecretStr = Field(
+        default=SecretStr("dev-only-secret-change-me"),
+        description="Секрет подписи маркеров HS256; в разработке — по умолчанию",
+    )
 
     use_database: bool = Field(
         default=True,

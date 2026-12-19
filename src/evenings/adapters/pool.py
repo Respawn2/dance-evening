@@ -16,6 +16,7 @@ from evenings.adapters.postgres_evening_repository import PostgresEveningReposit
 from evenings.adapters.postgres_registration_repository import (
     PostgresRegistrationRepository,
 )
+from evenings.adapters.postgres_users_repository import PostgresUsersRepository
 
 
 class UnitOfWork:
@@ -34,6 +35,7 @@ class UnitOfWork:
         self._transaction: asyncpg.transaction.Transaction
         self.evenings_repository: PostgresEveningRepository
         self.registrations_repository: PostgresRegistrationRepository
+        self.users_repository: PostgresUsersRepository
 
     async def __aenter__(self) -> UnitOfWork:
         connection = await self._pool.acquire()
@@ -45,6 +47,7 @@ class UnitOfWork:
         self._transaction = transaction
         self.evenings_repository = PostgresEveningRepository(connection)
         self.registrations_repository = PostgresRegistrationRepository(connection)
+        self.users_repository = PostgresUsersRepository(self._pool)
         return self
 
     async def __aexit__(self, exc_type: Any, exc: Any, tb: Any) -> None:

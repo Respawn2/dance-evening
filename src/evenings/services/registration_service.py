@@ -1,16 +1,25 @@
 """The create-registration scenario (FR-04)."""
 
+import dataclasses
 from collections.abc import Callable
 
 import structlog
 
 from evenings.domain import rules
-from evenings.domain.errors import EveningNotFound
+from evenings.domain.errors import (
+    CancellationReasonRequired,
+    EveningNotFound,
+    RegistrationNotActive,
+    RegistrationNotFound,
+)
 from evenings.domain.models import (
     EveningCategory,
     Registration,
+    RegistrationId,
     RegistrationRequest,
     RegistrationStatus,
+    Role,
+    UserId,
 )
 from evenings.domain.rules import RegistrationPolicy
 from evenings.ports.clock import Clock, IdGenerator
@@ -86,3 +95,47 @@ class RegistrationService:
                 "registration_notification_failed",
                 registration_id=registration.id,
             )
+
+    async def cancel(
+        self,
+        registration_id: RegistrationId,
+        requester_id: UserId,
+        requester_role: Role,
+        reason: str | None,
+    ) -> Registration:
+        """FR-05/FR-21: отмена посетителем или снятие организатором.
+
+        Чужая запись — RegistrationNotFound (404, не 403): ответ
+        не подтверждает существования. Снятие организатором — причина
+        обязательна (AC-21.2); повторное прекращение — RegistrationNotActive.
+        """
+        registration = await self._registrations.get(registration_id)
+        if registration is None:
+            raise RegistrationNotFound(f"registration {registration_id}")
+
+        if registration.status is not RegistrationStatus.ACTIVE:
+            raise RegistrationNotActive(f"registration {registration_id} уже прекращена")
+        if registration.user_id != requester_id and requester_role is not Role.ORGANIZER:
+            raise RegistrationNotFound(f"registration {registration_id}")  # чужая — как absent
+        if requester_role is Role.ORGANIZER and not (reason and reason.strip()):
+            # организатор снимает любую запись, своя или чужая — причина обязательна
+            raise CancellationReasonRequired("снятие записи требует причины")
+
+        evening = await self._evenings.get(registration.evening_id)
+        if evening is not None:
+            rules.require_evening_open(evening, self._clock.now())
+
+        new_status = (
+            RegistrationStatus.WITHDRAWN
+            if requester_role is Role.ORGANIZER
+            else RegistrationStatus.CANCELLED
+        )
+        cancelled = dataclasses.replace(registration, status=new_status)
+        await self._registrations.update(cancelled)
+        structlog.get_logger().info(
+            "registration_cancelled",
+            registration_id=str(registration.id),
+            by=str(requester_id),
+            status=new_status.value,
+        )
+        return cancelled
