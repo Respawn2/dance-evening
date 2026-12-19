@@ -126,9 +126,7 @@ class PostgresRegistrationRepository:
         return [(row["nickname"], row["dance_role"]) for row in rows]
 
     async def list_active(self, evening_id: EveningId) -> list[Registration]:
-        rows = await self._connection.fetch(
-            _SELECT_ACTIVE_FOR_EVENING, evening_id, _ACTIVE
-        )
+        rows = await self._connection.fetch(_SELECT_ACTIVE_FOR_EVENING, evening_id, _ACTIVE)
         return [_row_to_registration(row) for row in rows]
 
     async def find_active(self, evening_id: EveningId, user_id: UserId) -> Registration | None:

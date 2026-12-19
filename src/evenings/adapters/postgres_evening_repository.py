@@ -91,6 +91,6 @@ class PostgresEveningRepository:
                 evening.status.value,
             )
         except (asyncpg.UniqueViolationError, asyncpg.ExclusionViolationError) as error:
-            #.UniqueViolation — повтор id; ExclusionViolation — пересечение
+            # .UniqueViolation — повтор id; ExclusionViolation — пересечение
             # вечеров одного организатора (AC-03.6, evenings_no_organizer_overlap)
             raise OrganizerOverlap("вечера организатора пересекаются") from error
