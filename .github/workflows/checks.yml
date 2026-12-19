@@ -162,7 +162,7 @@ jobs:
           uv run alembic upgrade head
           psql "$DATABASE_URL" -v ON_ERROR_STOP=1 -f seeds/01_users.sql -f seeds/02_evenings.sql
           uv run schemathesis run docs/api/openapi.yaml \
-            --url http://localhost:8080 --checks all --hypothesis-max-examples=30
+            --url http://localhost:8080 --checks all --max-examples=30
           docker compose down -v
         env:
           DATABASE_URL: postgresql://evenings:evenings@localhost:5432/evenings
