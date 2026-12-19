@@ -151,9 +151,9 @@ jobs:
       - name: Описание — корректный OpenAPI (redocly)
         run: npx --yes @redocly/cli lint docs/api/openapi.yaml
       - name: Описание соответствует реализации
-        run: uv run pytest tests/test_openapi_contract.py -q
+        run: uv run pytest tests/contract/test_openapi_contract.py -q
       - name: Права и формат ошибок
-        run: uv run pytest tests/test_authorisation.py tests/test_registrations_api.py -q
+        run: uv run pytest tests/unit/test_authorisation.py tests/unit/test_registrations_api.py -q
       - name: Ответы соответствуют схемам (schemathesis)
         run: |
           # Сервис и база: docker compose, далее прогон по контракту
