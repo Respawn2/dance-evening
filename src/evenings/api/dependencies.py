@@ -77,8 +77,8 @@ class StoreFactory:
         if self._use_database:
             from evenings.adapters.pool import create_pool
 
-            self._pool = create_pool(self._database_url)
-            await self._pool.open()
+            # asyncpg >= 0.30: create_pool — корутина, пул готов сразу
+            self._pool = await create_pool(self._database_url)
 
     async def close(self) -> None:
         if self._pool is not None:

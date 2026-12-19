@@ -25,3 +25,4 @@ dist/
 build/
 *.log
 .env
+.schemathesis/

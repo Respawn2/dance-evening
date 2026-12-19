@@ -88,10 +88,6 @@ jobs:
     steps:
       - name: Получить код
         uses: actions/checkout@v4
-      - name: Установить Node.js
-        uses: actions/setup-node@v4
-        with:
-          node-version: '22'
       - name: Отрисовать каждую диаграмму
         run: |
           set -euo pipefail
@@ -99,7 +95,8 @@ jobs:
           failed=0
           for file in docs/**/*.mmd; do
             echo "== $file"
-            npx --yes @mermaid-js/mermaid-cli -i "$file" -o "/tmp/$(basename "$file").svg" \
+            docker run --rm -v "$PWD:/data" minlag/mermaid-cli \
+              -i "/data/$file" -o "/tmp/$(basename "$file").svg" \
               || { echo "НЕ ОТРИСОВЫВАЕТСЯ: $file"; failed=1; }
           done
           exit $failed
@@ -123,14 +120,53 @@ jobs:
         run: uv run ruff check .
       - name: Типы
         run: uv run mypy src/
-      - name: Быстрые тесты с порогом покрытия
-        run: uv run pytest --ignore=tests/integration --cov=src/evenings --cov-report=term-missing --cov-fail-under=70
+      - name: Быстрые тесты с порогом покрытия по ветвям (NFR-05, ЛР 5)
+        run: |
+          start=$(date +%s%N)
+          uv run pytest tests/unit tests/contract --cov=src/evenings --cov-branch \
+            --cov-report=term-missing --cov-fail-under=70 -p no:cacheprovider
+          elapsed=$(( ($(date +%s%N) - start) / 1000000000 ))
+          echo "Время быстрого прогона: ${elapsed} с (NFR-05: ≤ 60 с)"
+          if [ "$elapsed" -gt 60 ]; then exit 1; fi
       - name: Граница слоёв (ADR-0003)
         run: |
           if grep -rn "fastapi\|asyncpg\|httpx" src/evenings/domain src/evenings/services; then
             echo "Предметная логика не должна зависеть от каркаса и драйверов"
             exit 1
           fi
+
+  contract:
+    name: Контракт API (ЛР 4Б)
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - name: Получить код
+        uses: actions/checkout@v4
+      - name: Установить uv
+        uses: astral-sh/setup-uv@v5
+        with:
+          enable-cache: true
+      - name: Поставить Python и зависимости по uv.lock
+        run: uv sync --frozen
+      - name: Описание — корректный OpenAPI (redocly)
+        run: npx --yes @redocly/cli lint docs/api/openapi.yaml
+      - name: Описание соответствует реализации
+        run: uv run pytest tests/contract/test_openapi_contract.py -q
+      - name: Права и формат ошибок
+        run: uv run pytest tests/unit/test_authorisation.py tests/unit/test_registrations_api.py -q
+      - name: Ответы соответствуют схемам (schemathesis)
+        run: |
+          # Сервис и база: docker compose, далее прогон по контракту
+          docker compose up -d --build db api
+          for i in $(seq 1 30); do curl -fsS localhost:8080/health && break || sleep 1; done
+          uv run alembic upgrade head
+          psql "$DATABASE_URL" -v ON_ERROR_STOP=1 -f seeds/01_users.sql -f seeds/02_evenings.sql
+          uv run schemathesis run docs/api/openapi.yaml \
+            --url http://localhost:8080 --checks all \
+            --exclude-checks allow_header_conformance,positive_data_acceptance \
+            --max-examples=30
+        env:
+          DATABASE_URL: postgresql://evenings:evenings@localhost:5432/evenings
 
   migrations:
     name: Миграции (ЛР 4А)
@@ -212,6 +248,20 @@ jobs:
     name: Образ контейнера
     runs-on: ubuntu-latest
     timeout-minutes: 15
+    services:
+      postgres:
+        image: postgres:17-alpine
+        env:
+          POSTGRES_USER: evenings
+          POSTGRES_PASSWORD: evenings
+          POSTGRES_DB: evenings
+        ports:
+          - 5432:5432
+        options: >-
+          --health-cmd "pg_isready -U evenings"
+          --health-interval 5s
+          --health-timeout 5s
+          --health-retries 10
     steps:
       - name: Получить код
         uses: actions/checkout@v4
@@ -220,7 +270,8 @@ jobs:
       - name: Контейнер отвечает на /health
         run: |
           docker run -d --name probe \
-            -e DATABASE_URL=postgresql://b:b@localhost:5432/b \
+            --add-host host.docker.internal:host-gateway \
+            -e DATABASE_URL=postgresql://evenings:evenings@host.docker.internal:5432/evenings \
             -p 8080:8080 evenings:ci
           for i in $(seq 1 20); do
             curl -fsS http://localhost:8080/health && break || sleep 1

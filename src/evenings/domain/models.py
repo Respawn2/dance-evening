@@ -17,6 +17,17 @@ UserId = NewType("UserId", str)
 Capacity = NewType("Capacity", int)
 
 
+class Role(StrEnum):
+    """Роль пользователя: посетитель или организатор.
+
+    Права операции проверяются по роли из маркера доступа; повышение прав
+    через тело запроса невозможно — поле role телом не принимается.
+    """
+
+    VISITOR = "visitor"
+    ORGANIZER = "organizer"
+
+
 class EveningCategory(StrEnum):
     """Категория вечера: определяет, нужны ли роли в паре и выравнивание цены."""
 
@@ -25,6 +36,18 @@ class EveningCategory(StrEnum):
     QUIZ = "quiz"
     CONCERT = "concert"
     GAMES = "games"
+
+
+@dataclass(frozen=True)
+class User:
+    """Пользователь: посетитель или организатор вечеров."""
+
+    id: UserId
+    email: str
+    nickname: str
+    role: Role
+    password_hash: str | None = None
+    """Argon2id-хеш; None — пароль не задан, вход невозможен (ЛР 4Б)."""
 
 
 class DanceRole(StrEnum):
@@ -86,9 +109,15 @@ class Evening:
     id: EveningId
     category: EveningCategory
     title: str
+    venue_name: str
     interval: TimeRange
     capacity: Capacity
+    price_leader_rub: int
+    price_follower_rub: int
+    imbalance_threshold: int = 5
+    max_discount_percent: int = 50
     status: EveningStatus = EveningStatus.ANNOUNCED
+    organizer_id: UserId | None = None
 
     def __post_init__(self) -> None:
         """Инварианты агрегата: И-2, И-3, И-7 из ЛР 2Б."""

@@ -10,6 +10,7 @@ import dataclasses
 from evenings.domain.models import (
     EveningId,
     Registration,
+    RegistrationId,
     RegistrationStatus,
     UserId,
 )
@@ -29,6 +30,31 @@ class InMemoryRegistrationRepository:
         self._registrations.append(
             dataclasses.replace(registration, place_no=self._places[evening_id])
         )
+
+    async def get(self, registration_id: RegistrationId) -> Registration | None:
+        return next((r for r in self._registrations if r.id == registration_id), None)
+
+    async def update(self, registration: Registration) -> None:
+        for index, existing in enumerate(self._registrations):
+            if existing.id == registration.id:
+                self._registrations[index] = registration
+                return
+
+    async def attendance(self, evening_id: EveningId) -> list[tuple[str, str]]:
+        return [
+            (str(r.user_id), r.dance_role.value)
+            for r in self._registrations
+            if r.evening_id == evening_id
+            and r.status in (RegistrationStatus.ACTIVE, RegistrationStatus.CONFIRMED)
+        ]
+
+    async def list_active(self, evening_id: EveningId) -> list[Registration]:
+        return [
+            r
+            for r in self._registrations
+            if r.evening_id == evening_id
+            and r.status in (RegistrationStatus.ACTIVE, RegistrationStatus.CONFIRMED)
+        ]
 
     async def find_active(self, evening_id: EveningId, user_id: UserId) -> Registration | None:
         return next(
