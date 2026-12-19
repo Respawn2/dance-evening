@@ -6,6 +6,7 @@
 """
 
 import json
+from collections.abc import Mapping
 
 import structlog
 from fastapi import FastAPI, Request
@@ -60,7 +61,8 @@ def problem(
     slug: str,
     title: str,
     detail: str | None = None,
-    headers: dict[str, str] | None = None,
+    *,
+    headers: Mapping[str, str] | None = None,
     **extra: object,
 ) -> JSONResponse:
     """Собрать ответ-проблему; поле errors передаётся через extra."""
@@ -76,7 +78,12 @@ def problem(
     if detail:
         body["detail"] = detail
     body.update(extra)
-    return JSONResponse(status_code=status, content=body, media_type=MEDIA_TYPE)
+    return JSONResponse(
+        status_code=status,
+        content=body,
+        media_type=MEDIA_TYPE,
+        headers=headers,
+    )
 
 
 def register_error_handlers(app: FastAPI) -> None:
@@ -93,13 +100,12 @@ def register_error_handlers(app: FastAPI) -> None:
                 detail="Ожидался корректный JSON",
             )
         if error.status_code == 405:
-            headers = getattr(error, "headers", None) or {}
             return problem(
                 request,
                 405,
                 "method-not-allowed",
                 "Метод не поддерживается",
-                headers=headers,
+                headers=error.headers or {},
             )
         return problem(
             request,
@@ -115,7 +121,7 @@ def register_error_handlers(app: FastAPI) -> None:
         extra: dict[str, object] = {}
         if isinstance(error, RateLimitExceeded):
             extra["retry_after"] = _retry_after(error)
-        return problem(request, status, slug, title, detail, **extra)
+        return problem(request, status, slug, title, detail, **extra)  # type: ignore[arg-type]
 
     @app.exception_handler(json.JSONDecodeError)
     async def _json_decode(request: Request, error: json.JSONDecodeError) -> JSONResponse:
