@@ -14,10 +14,32 @@ from evenings.domain.models import (
     Evening,
     EveningCategory,
     EveningId,
+    Role,
     TimeRange,
+    UserId,
 )
 
 TEST_DATABASE_URL = "postgresql://test:test@localhost:5432/test"
+
+TEST_JWT_SECRET = "test-secret-not-for-production"
+
+
+@pytest.fixture(scope="session")
+def jwt_secret() -> str:
+    """Секрет маркеров для тестов; совпадает с settings ниже."""
+    return TEST_JWT_SECRET
+
+
+@pytest.fixture(scope="session")
+def tokens(jwt_secret: str) -> dict[str, str]:
+    """Настоящие маркеры доступа: alice/visitor, bob/visitor, olga/organizer."""
+    from evenings.services.tokens import issue_tokens
+
+    return {
+        "alice": issue_tokens(UserId("u-1"), Role.VISITOR, jwt_secret).access_token,
+        "bob": issue_tokens(UserId("u-2"), Role.VISITOR, jwt_secret).access_token,
+        "olga": issue_tokens(UserId("u-3"), Role.ORGANIZER, jwt_secret).access_token,
+    }
 
 
 @pytest.fixture
@@ -33,6 +55,7 @@ def settings() -> Settings:
         app_version="0.0.0-test",
         database_url=TEST_DATABASE_URL,  # type: ignore[arg-type]
         use_database=False,  # быстрые HTTP-тесты: хранилище в памяти
+        jwt_secret=TEST_JWT_SECRET,  # type: ignore[arg-type]
     )
 
 
@@ -64,36 +87,48 @@ def _demo_evenings() -> list[Evening]:
     """Те же демо-вечера, что в ЛР 3: evening-1, -2, -3, -4."""
     return [
         Evening(
-            id=EveningId("evening-1"),
+            id=EveningId("eeeeeeee-0000-4000-8000-000000000001"),
             category=EveningCategory.DANCE,
             title="Бачата в баре «Ленинград»",
+            venue_name="Бар «Ленинград»",
+            price_leader_rub=700,
+            price_follower_rub=500,
             interval=TimeRange(
                 _moment("2030-11-15T20:00:00+00:00"), _moment("2030-11-15T23:00:00+00:00")
             ),
             capacity=Capacity(40),
         ),
         Evening(
-            id=EveningId("evening-2"),
+            id=EveningId("eeeeeeee-0000-4000-8000-000000000002"),
             category=EveningCategory.QUIZ,
             title="Квиз-вечер: музыка 90-х",
+            venue_name="Бар «Ленинград»",
+            price_leader_rub=700,
+            price_follower_rub=500,
             interval=TimeRange(
                 _moment("2030-11-18T19:00:00+00:00"), _moment("2030-11-18T22:00:00+00:00")
             ),
             capacity=Capacity(10),
         ),
         Evening(
-            id=EveningId("evening-3"),
+            id=EveningId("eeeeeeee-0000-4000-8000-000000000003"),
             category=EveningCategory.DANCE,
             title="Сальса: открытый урок",
+            venue_name="Бар «Ленинград»",
+            price_leader_rub=700,
+            price_follower_rub=500,
             interval=TimeRange(
                 _moment("2020-01-01T20:00:00+00:00"), _moment("2020-01-01T23:00:00+00:00")
             ),
             capacity=Capacity(10),
         ),
         Evening(
-            id=EveningId("evening-4"),
+            id=EveningId("eeeeeeee-0000-4000-8000-000000000004"),
             category=EveningCategory.DANCE,
             title="Меренге-вечеринка",
+            venue_name="Бар «Ленинград»",
+            price_leader_rub=700,
+            price_follower_rub=500,
             interval=TimeRange(
                 _moment("2030-11-20T20:00:00+00:00"), _moment("2030-11-20T23:00:00+00:00")
             ),

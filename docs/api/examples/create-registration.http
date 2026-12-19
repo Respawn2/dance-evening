@@ -1,0 +1,39 @@
+### Исполняемые примеры обмена с API (REST Client, VS Code)
+### Пароли разработки — seeds/README.md. Сервер: http://localhost:8080
+
+@base = http://localhost:8080
+@password = dance-evening-2026
+
+### Выдать маркеры (Алиса-посетитель)
+# 200: access_token, refresh_token, expires_in=900
+# 429 после 5 неудач с одного адреса — заголовок Retry-After
+POST {{base}}/v1/auth/token
+Content-Type: application/json
+
+{ "email": "alice@example.com", "password": "{{password}}" }
+
+### Записаться на вечер (роль в паре)
+# 201 — создано; повтор с тем же Idempotency-Key — 200 и та же запись;
+# 409 evening-full / already-registered; 422 — роль не подходит вечеру
+POST {{base}}/v1/evenings/eeeeeeee-0000-4000-8000-000000000001/registrations
+Authorization: Bearer {{access_token}}
+Idempotency-Key: 2026-11-29-alice-1
+Content-Type: application/json
+
+{ "dance_role": "follower" }
+
+### Состав «Кто идёт» (открыто, без маркера)
+# 200: счётчики leaders/followers/total и участники с ролями
+GET {{base}}/v1/evenings/eeeeeeee-0000-4000-8000-000000000001/attendance
+
+### Отмена своей записи
+# 201 — прекращена (cancelled); 404 — чужая запись; 409 — уже прекращена
+POST {{base}}/v1/registrations/11111111-1111-4111-8111-111111111111/cancellation
+Authorization: Bearer {{access_token}}
+Content-Type: application/json
+
+{ }
+
+### Ошибка в едином формате (RFC 9457)
+# 404: type …/problems/evening-not-found, request_id совпадает с журналом
+GET {{base}}/v1/evenings/00000000-0000-4000-8000-000000000000

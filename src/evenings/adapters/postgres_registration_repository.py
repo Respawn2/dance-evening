@@ -31,6 +31,22 @@ _INSERT = """
      WHERE evening_id = $2 AND status = ANY($5)
 """
 
+_SELECT_ACTIVE_FOR_EVENING = """
+    SELECT id, evening_id, user_id, dance_role, status, created_at, place_no
+      FROM registrations
+     WHERE evening_id = $1 AND status = ANY($2)
+     ORDER BY place_no
+"""
+
+# Состав «Кто идёт»: ник из users, роль из записи (FR-06)
+_SELECT_ATTENDANCE = """
+    SELECT u.nickname, r.dance_role
+      FROM registrations r
+      JOIN users u ON u.id = r.user_id
+     WHERE r.evening_id = $1 AND r.status = ANY($2)
+     ORDER BY r.place_no
+"""
+
 _FIND_ACTIVE = """
     SELECT id, evening_id, user_id, dance_role, status, created_at, place_no
       FROM registrations
@@ -41,6 +57,16 @@ _COUNT_ACTIVE = """
     SELECT count(*)::int
       FROM registrations
      WHERE evening_id = $1 AND status = ANY($2)
+"""
+
+_SELECT_ONE = """
+    SELECT id, evening_id, user_id, dance_role, status, created_at, place_no
+      FROM registrations
+     WHERE id = $1
+"""
+
+_UPDATE_STATUS = """
+    UPDATE registrations SET status = $1 WHERE id = $2
 """
 
 
@@ -86,6 +112,24 @@ class PostgresRegistrationRepository:
             if violation.constraint_name == "registrations_place_unique":
                 raise EveningFull("the last place was taken concurrently") from violation
             raise
+
+    async def get(self, registration_id: RegistrationId) -> Registration | None:
+        row = await self._connection.fetchrow(_SELECT_ONE, registration_id)
+        return _row_to_registration(row) if row is not None else None
+
+    async def update(self, registration: Registration) -> None:
+        await self._connection.execute(_UPDATE_STATUS, str(registration.status), registration.id)
+
+    async def attendance(self, evening_id: EveningId) -> list[tuple[str, str]]:
+        """Состав «Кто идёт»: ники с ролями; ники — публичная информация (К-2)."""
+        rows = await self._connection.fetch(_SELECT_ATTENDANCE, evening_id, _ACTIVE)
+        return [(row["nickname"], row["dance_role"]) for row in rows]
+
+    async def list_active(self, evening_id: EveningId) -> list[Registration]:
+        rows = await self._connection.fetch(
+            _SELECT_ACTIVE_FOR_EVENING, evening_id, _ACTIVE
+        )
+        return [_row_to_registration(row) for row in rows]
 
     async def find_active(self, evening_id: EveningId, user_id: UserId) -> Registration | None:
         row = await self._connection.fetchrow(_FIND_ACTIVE, evening_id, user_id, _ACTIVE)

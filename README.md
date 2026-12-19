@@ -62,10 +62,10 @@ curl http://localhost:8080/health
 ### Тесты
 
 ```bash
-uv run pytest                                              # весь набор
-uv run pytest --ignore=tests/integration                   # быстрые, без базы
-uv run pytest tests/integration                            # на PostgreSQL (docker compose up -d db)
-uv run pytest --cov=src/evenings --cov-report=term-missing  # с покрытием
+uv run pytest tests/unit tests/contract   # быстрый прогон: < 1 с, без базы
+uv run pytest                             # весь набор (~3 с с базой на :5433)
+uv run pytest tests/integration          # только PostgreSQL
+uv run pytest tests/unit --cov=src/evenings --cov-branch --cov-fail-under=70
 ```
 
 Интеграционные тесты изолированы откатом транзакции: пересоздавать базу на каждый
@@ -123,6 +123,7 @@ uv run mypy src/
 | [docs/validation.md](docs/validation.md) | План валидации гипотезы: интервью с организаторами |
 | [docs/process.md](docs/process.md) | Процесс: зоны ответственности, DoR/DoD, ритм |
 | [docs/pipeline.md](docs/pipeline.md) | Конвейер проверок, ветвление, защита main |
+| [docs/testing/strategy.md](docs/testing/strategy.md) | Стратегия тестирования: уровни, техники, пороги, границы (ЛР 5) |
 | [CHANGELOG.md](CHANGELOG.md) | Журнал изменений |
 
 ## Разработка
