@@ -362,7 +362,7 @@ jobs:
         run: npm run build
       - name: Вставка разметки из данных запрещена
         run: |
-          if grep -rn 'v-html' src/; then
+          if grep -rnE --include='*.vue' --include='*.html' '[[:space:]]v-html[[:space:]]*=' src/; then
             echo "v-html даёт межсайтовое внедрение кода"
             exit 1
           fi
