@@ -80,6 +80,8 @@ def test_rate_limit_is_a_mechanism(client: TestClient, settings) -> None:
         log_level="warning",
         app_version="0.0.0-test",
         database_url=str(settings.database_url),  # type: ignore[arg-type]
+        broker_url=str(settings.broker_url),  # type: ignore[arg-type]
+        cache_url=str(settings.cache_url),  # type: ignore[arg-type]
         use_database=False,
         jwt_secret="test-secret-not-for-production",  # type: ignore[arg-type]
     )

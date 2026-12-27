@@ -69,6 +69,15 @@ _UPDATE_STATUS = """
     UPDATE registrations SET status = $1 WHERE id = $2
 """
 
+# «Мои записи», свежие сверху (ЛР 8): запрос, для которого в миграции 0004
+# создан registrations_user_recent_idx (user_id, created_at DESC)
+_SELECT_FOR_USER = """
+    SELECT id, evening_id, user_id, dance_role, status, created_at, place_no
+      FROM registrations
+     WHERE user_id = $1
+     ORDER BY created_at DESC, place_no DESC
+"""
+
 
 def _row_to_registration(row: asyncpg.Record) -> Registration:
     return Registration(
@@ -136,3 +145,7 @@ class PostgresRegistrationRepository:
     async def count_active(self, evening_id: EveningId) -> int:
         counted = await self._connection.fetchval(_COUNT_ACTIVE, evening_id, _ACTIVE)
         return int(counted)
+
+    async def list_by_user(self, user_id: UserId) -> list[Registration]:
+        rows = await self._connection.fetch(_SELECT_FOR_USER, user_id)
+        return [_row_to_registration(row) for row in rows]

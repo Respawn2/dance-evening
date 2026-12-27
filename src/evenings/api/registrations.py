@@ -18,15 +18,17 @@ from pydantic import BaseModel, Field
 
 from evenings.api.dependencies import registration_service
 from evenings.api.security import require_user
-from evenings.domain.errors import IdempotencyKeyReused
+from evenings.domain.errors import EveningNotFound, IdempotencyKeyReused
 from evenings.domain.models import (
     DanceRole,
+    Evening,
     EveningId,
     Registration,
     RegistrationId,
     RegistrationRequest,
     UserId,
 )
+from evenings.services.after_commit import AfterCommitEventBus
 from evenings.services.tokens import CurrentUser
 
 router = APIRouter(tags=["registrations"])
@@ -52,6 +54,17 @@ class RegistrationResponse(BaseModel):
     user_id: str
     dance_role: DanceRole | None
     status: str
+    # Добавлено по требованию потребителя (ЛР 8): подтверждение записи и
+    # список «Мои записи» показывают вечер без второго запроса. Необязательные:
+    # экземпляр сервера прежней версии их не присылает, клиент готов к этому
+    evening_title: str | None = None
+    evening_starts_at: str | None = None
+
+
+class RegistrationsPageResponse(BaseModel):
+    """«Мои записи»: записи посетителя, свежие сверху."""
+
+    items: list[RegistrationResponse]
 
 
 @router.post(
@@ -76,7 +89,10 @@ async def create_registration(
         return replayed
 
     async with request.app.state.make_store() as store:
-        service = registration_service(store)
+        # События копятся, пока транзакция открыта; в брокер уходят после
+        # фиксации — откат отбрасывает их (ЛР 6А, шаг 3)
+        events = AfterCommitEventBus(request.app.state.event_bus)
+        service = registration_service(store, events)
         registration = await service.create(
             RegistrationRequest(
                 evening_id=EveningId(str(evening_id)),
@@ -84,10 +100,12 @@ async def create_registration(
                 dance_role=payload.dance_role or DanceRole.NONE,
             )
         )
+        evening = _known_evening(await store.evenings_repository.get(registration.evening_id))
         if idempotency_key is not None:
-            _remember(request, idempotency_key, body_hash, registration)
+            _remember(request, idempotency_key, body_hash, registration, evening)
 
-    return _to_response(registration)
+    await events.flush()
+    return _to_response(registration, evening)
 
 
 @router.post(
@@ -105,14 +123,50 @@ async def cancel_registration(
     """FR-05/FR-21: отмена посетителем или снятие организатором с причиной."""
     reason = payload.reason if payload is not None else None
     async with request.app.state.make_store() as store:
-        service = registration_service(store)
+        events = AfterCommitEventBus(request.app.state.event_bus)
+        service = registration_service(store, events)
         registration = await service.cancel(
             registration_id=RegistrationId(str(registration_id)),
             requester_id=UserId(user.id),
             requester_role=user.role,
             reason=reason,
         )
-    return _to_response(registration)
+        evening = _known_evening(await store.evenings_repository.get(registration.evening_id))
+    await events.flush()
+    return _to_response(registration, evening)
+
+
+@router.get(
+    "/v1/registrations",
+    response_model=RegistrationsPageResponse,
+    summary="Мои записи",
+)
+async def list_registrations(
+    request: Request,
+    user: Annotated[CurrentUser, Depends(require_user)],
+) -> RegistrationsPageResponse:
+    """ЛР 8, запрос потребителя: записи посетителя с названиями вечеров.
+
+    До появления клиента операции не было: список было нечем показать и
+    нечего было отменять. Названия вечеров дочитываются здесь — по одному
+    запросу на встречающийся вечер; список личный, вечеров в нём единицы.
+    Запрос по пользователю идёт по индексу миграции 0004
+    (registrations_user_recent_idx), который до этого ждал свою операцию.
+    """
+    items: list[RegistrationResponse] = []
+    async with request.app.state.make_store() as store:
+        registrations = await store.registrations_repository.list_by_user(UserId(user.id))
+        evenings: dict[EveningId, Evening] = {}
+        for registration in registrations:
+            evening_id = registration.evening_id
+            if evening_id not in evenings:
+                evening = await store.evenings_repository.get(evening_id)
+                if evening is not None:
+                    evenings[evening_id] = evening
+            evening = evenings.get(evening_id)
+            if evening is not None:
+                items.append(_to_response(registration, evening))
+    return RegistrationsPageResponse(items=items)
 
 
 # --- Идемпотентность: хеш тела и память ключей на процесс ---------------
@@ -140,7 +194,13 @@ def _replay_if_known(
     return RegistrationResponse.model_validate_json(entry["response_json"])
 
 
-def _remember(request: Request, key: str, body_hash: str, registration: Registration) -> None:
+def _remember(
+    request: Request,
+    key: str,
+    body_hash: str,
+    registration: Registration,
+    evening: Evening,
+) -> None:
     """Запомнить ответ ключа; в PostgreSQL — таблица 0008, здесь — процесс."""
     store: dict[str, dict[str, str]] | None = getattr(request.app.state, "idempotency", None)
     if store is None:
@@ -148,12 +208,23 @@ def _remember(request: Request, key: str, body_hash: str, registration: Registra
         request.app.state.idempotency = store
     store[key] = {
         "body_hash": body_hash,
-        "response_json": _to_response(registration).model_dump_json(),
+        "response_json": _to_response(registration, evening).model_dump_json(),
     }
 
 
-def _to_response(registration: Registration) -> RegistrationResponse:
-    """Внутри отсутствие роли — DanceRole.NONE, наружу показывается как null."""
+def _known_evening(evening: Evening | None) -> Evening:
+    """Вечер только что найден сценарием; исчезнуть он не мог (записи не удаляют)."""
+    if evening is None:
+        raise EveningNotFound("evening of the registration")
+    return evening
+
+
+def _to_response(registration: Registration, evening: Evening) -> RegistrationResponse:
+    """Внутри отсутствие роли — DanceRole.NONE, наружу показывается как null.
+
+    Название и начало вечера — по требованию потребителя (ЛР 8): подтверждение
+    и список показывают их без второго запроса.
+    """
     data = asdict(registration)
     dance_role = data["dance_role"]
     return RegistrationResponse(
@@ -162,4 +233,6 @@ def _to_response(registration: Registration) -> RegistrationResponse:
         user_id=str(data["user_id"]),
         dance_role=None if dance_role in (None, DanceRole.NONE) else dance_role,
         status=str(data["status"]),
+        evening_title=evening.title,
+        evening_starts_at=evening.interval.starts_at.isoformat(),
     )

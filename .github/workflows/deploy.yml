@@ -1,0 +1,154 @@
+# Развёртывание на учебный стенд и откат (ЛР 6Б, шаг 9).
+# Запуск вручную с меткой sha-<7 hex>; миграции отключаются при откате.
+name: Deploy
+
+on:
+  workflow_dispatch:
+    inputs:
+      image_tag:
+        description: 'Метка образа, например sha-abc1234'
+        required: true
+      migrate:
+        description: 'Применить миграции; false — при откате на предыдущую метку'
+        type: boolean
+        default: true
+
+concurrency:
+  group: deploy-staging        # два развёртывания сразу — непредсказуемое состояние
+  cancel-in-progress: false
+
+jobs:
+  deploy:
+    name: Deploy to staging
+    runs-on: ubuntu-latest       # команды Compose — на стенде по SSH
+    environment: staging         # секреты среды; согласование, если настроено
+    permissions:
+      contents: read
+      packages: read             # стенд тянет образ токеном этого задания
+    env:
+      IMAGE_TAG: ${{ inputs.image_tag }}
+      DEPLOY_DIR: evenings       # каталог развёртывания на стенде
+      STAND_URL: ${{ vars.STAND_URL }}
+    steps:
+      - uses: actions/checkout@v5
+
+      - name: Tag has the expected form
+        run: |
+          [[ "$IMAGE_TAG" =~ ^sha-[0-9a-f]{7}$ ]] \
+            || { echo "Expected sha-<7 hex chars>, got: $IMAGE_TAG"; exit 1; }
+
+      - name: Log in to the registry
+        uses: docker/login-action@v3
+        with:
+          registry: ghcr.io
+          username: ${{ github.actor }}
+          password: ${{ secrets.GITHUB_TOKEN }}
+
+      - name: Image exists in the registry
+        # до всего, что трогает стенд, включая миграции
+        run: docker manifest inspect "ghcr.io/${GITHUB_REPOSITORY,,}/evenings:$IMAGE_TAG" > /dev/null
+
+      - name: Set up SSH to the stand
+        env:
+          DEPLOY_HOST: ${{ secrets.DEPLOY_HOST }}
+          DEPLOY_USER: ${{ secrets.DEPLOY_USER }}
+          DEPLOY_KEY: ${{ secrets.DEPLOY_KEY }}
+          DEPLOY_KNOWN_HOSTS: ${{ secrets.DEPLOY_KNOWN_HOSTS }}
+        run: |
+          install -m 700 -d ~/.ssh
+          printf '%s\n' "$DEPLOY_KEY" > ~/.ssh/deploy_key
+          chmod 600 ~/.ssh/deploy_key
+          # Ключ стенда закреплён: без StrictHostKeyChecking=no
+          printf '%s\n' "$DEPLOY_KNOWN_HOSTS" > ~/.ssh/known_hosts
+          cat > ~/.ssh/config <<EOF
+          Host stand
+            HostName $DEPLOY_HOST
+            User $DEPLOY_USER
+            IdentityFile ~/.ssh/deploy_key
+            IdentitiesOnly yes
+          EOF
+
+      - name: Copy compose.prod.yaml and the settings file
+        # Все переменные compose.prod.yaml — одним .env на стенде;
+        # Compose читает его для pull, run и up одинаково
+        env:
+          DATABASE_URL: ${{ secrets.DATABASE_URL }}
+          BROKER_URL: ${{ secrets.BROKER_URL }}
+          CACHE_URL: ${{ secrets.CACHE_URL }}
+          JWT_SECRET: ${{ secrets.JWT_SECRET }}
+          SMTP_HOST: ${{ secrets.SMTP_HOST }}
+          SMTP_PORT: ${{ secrets.SMTP_PORT }}
+          POSTGRES_USER: ${{ secrets.POSTGRES_USER }}
+          POSTGRES_PASSWORD: ${{ secrets.POSTGRES_PASSWORD }}
+          POSTGRES_DB: ${{ secrets.POSTGRES_DB }}
+          BROKER_USER: ${{ secrets.BROKER_USER }}
+          BROKER_PASSWORD: ${{ secrets.BROKER_PASSWORD }}
+        run: |
+          umask 077
+          cat > stand.env <<EOF
+          IMAGE_TAG=$IMAGE_TAG
+          GITHUB_REPOSITORY=${GITHUB_REPOSITORY,,}
+          DATABASE_URL=$DATABASE_URL
+          BROKER_URL=$BROKER_URL
+          CACHE_URL=$CACHE_URL
+          JWT_SECRET=$JWT_SECRET
+          SMTP_HOST=$SMTP_HOST
+          SMTP_PORT=$SMTP_PORT
+          POSTGRES_USER=$POSTGRES_USER
+          POSTGRES_PASSWORD=$POSTGRES_PASSWORD
+          POSTGRES_DB=$POSTGRES_DB
+          BROKER_USER=$BROKER_USER
+          BROKER_PASSWORD=$BROKER_PASSWORD
+          EOF
+          ssh stand "mkdir -p $DEPLOY_DIR/docs/runbooks"
+          scp compose.prod.yaml "stand:$DEPLOY_DIR/compose.prod.yaml"
+          scp stand.env "stand:$DEPLOY_DIR/.env"
+          ssh stand "chmod 600 $DEPLOY_DIR/.env"
+          rm stand.env
+
+      - name: Log in to the registry on the stand
+        env:
+          GHCR_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: ssh stand "docker login ghcr.io -u $GITHUB_ACTOR --password-stdin" <<< "$GHCR_TOKEN"
+
+      - name: Pull the image
+        run: ssh stand "cd $DEPLOY_DIR && docker compose -f compose.prod.yaml pull"
+
+      - name: Apply migrations
+        # До новой версии: новый код может ждать колонку, которой ещё нет.
+        # При откате пропускается: прежний образ не знает новых ревизий
+        if: inputs.migrate
+        run: ssh stand "cd $DEPLOY_DIR && docker compose -f compose.prod.yaml run --rm api alembic upgrade head"
+
+      - name: Replace the running services
+        run: ssh stand "cd $DEPLOY_DIR && docker compose -f compose.prod.yaml up -d"
+
+      - name: Verify at the stand address
+        # Точное равенство: версия вшита в образ, Compose её не перекрывает
+        run: |
+          for i in $(seq 1 30); do
+            curl -fsS "$STAND_URL/health" && break || sleep 2
+          done
+          version=$(curl -fsS "$STAND_URL/version" \
+            | python3 -c "import sys, json; print(json.load(sys.stdin)['version'])")
+          echo "Deployed version: $version"
+          [ "$version" = "$IMAGE_TAG" ] \
+            || { echo "Running $version, requested $IMAGE_TAG"; exit 1; }
+
+      - name: Record the deployment
+        # Неудачные попытки тоже записываются: журнал отвечает «что пробовали»
+        if: always()
+        run: |
+          line="| $(date -u +%FT%TZ) | $IMAGE_TAG | $GITHUB_ACTOR | ${{ job.status }} | $GITHUB_SERVER_URL/$GITHUB_REPOSITORY/actions/runs/$GITHUB_RUN_ID |"
+          {
+            echo "### Развёртывание"
+            echo "| Время (UTC) | Метка | Кто | Результат | Запуск |"
+            echo "|---|---|---|---|---|"
+            echo "$line"
+          } >> "$GITHUB_STEP_SUMMARY"
+          ssh stand "cat >> $DEPLOY_DIR/docs/runbooks/deployment-log.md" <<< "$line" \
+            || echo "Стенд недоступен: запись только в сводке запуска"
+
+      - name: Log out of the registry on the stand
+        if: always()
+        run: ssh stand "docker logout ghcr.io" || true

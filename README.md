@@ -26,6 +26,7 @@
 - Python 3.13 — ставится командой `uv python install` по файлу `.python-version`
 - [uv](https://docs.astral.sh/uv/) — менеджер зависимостей
 - Docker с Compose — для базы данных
+- Node.js 22 — для клиентского приложения (`frontend/`)
 
 ### Локально
 
@@ -38,25 +39,50 @@ psql "$DATABASE_URL" -f seeds/01_users.sql -f seeds/02_evenings.sql  # данн�
 uv run python -m evenings    # запустить сервис
 ```
 
-Сервис доступен на `http://localhost:8080`, описание API — на
-`http://localhost:8080/docs`. Схема и данные переживают перезапуск сервиса
+Сервис доступен на `<http://localhost:8080>`, описание API — на
+`<http://localhost:8080/docs>`. Схема и данные переживают перезапуск сервиса
 (NFR-04): повторный запуск миграций и сидов не требуется — и то и другое
 идемпотентно.
 
-Запись на демо-вечер из сидов (существуют `eeeeeeee-0000-4000-8000-000000000001`
-«Бачата в баре „Ленинград“» и `…0002` «Квиз-вечер», подробности — в описании API):
+Открытые операции без маркера — афиша и состав «Кто идёт» (в сидах есть вечера
+`eeeeeeee-0000-4000-8000-000000000001` «Бачата в баре „Ленинград“» и `…0002`
+«Квиз-вечер»):
 
 ```bash
-curl -s -X POST localhost:8080/registrations \
-  -H 'Content-Type: application/json' \
-  -d '{"evening_id":"eeeeeeee-0000-4000-8000-000000000001","user_id":"u-1","dance_role":"follower"}'
+curl -s localhost:8080/v1/evenings | head -c 300
+curl -s localhost:8080/v1/evenings/eeeeeeee-0000-4000-8000-000000000001/attendance
 ```
+
+Запись требует маркера: готовая последовательность запросов (вход, запись
+с ключом идемпотентности, «Мои записи», отмена) — в файле
+[docs/api/examples/create-registration.http](docs/api/examples/create-registration.http).
+
+### Клиентское приложение
+
+Приложение на Vue (ЛР 8): афиша с фильтром по категории, страница вечера
+с составом «Кто идёт», запись с ролью в паре, «Мои записи» и отмена.
+
+```bash
+cd frontend
+npm ci
+npm run dev                  # http://localhost:5173; /api перенаправляется на :8080
+```
+
+Собранный клиент раздаёт nginx — седьмая служба окружения:
+
+```bash
+docker compose up -d --build
+curl -s localhost:3001/api/v1/evenings | head -c 200   # перенаправление на API работает
+curl -sI localhost:3001 | grep -i x-frame-options      # заголовки защиты
+```
+
+Подробности — в [frontend/README.md](frontend/README.md).
 
 ### Полностью в контейнерах
 
 ```bash
 docker compose up -d --build
-curl http://localhost:8080/health
+curl <http://localhost:8080/health>
 ```
 
 ### Тесты
@@ -66,6 +92,15 @@ uv run pytest tests/unit tests/contract   # быстрый прогон: < 1 с,
 uv run pytest                             # весь набор (~3 с с базой на :5433)
 uv run pytest tests/integration          # только PostgreSQL
 uv run pytest tests/unit --cov=src/evenings --cov-branch --cov-fail-under=70
+```
+
+Клиентская часть — три уровня, все из каталога `frontend/`:
+
+```bash
+npm run test                                                   # компонентные, без сервиса
+API_BASE_URL=http://localhost:8080 npm run test:contract       # против работающего сервиса
+BASE_URL=http://localhost:3001 npm run test:e2e                # сквозные, против nginx
+BASE_URL=http://localhost:3001 npm run test:a11y               # доступность (axe)
 ```
 
 Интеграционные тесты изолированы откатом транзакции: пересоздавать базу на каждый
@@ -113,9 +148,16 @@ uv run mypy src/
 | [docs/traceability.md](docs/traceability.md) | Матрица: требование → решение → код → проверка |
 | [docs/adr/README.md](docs/adr/README.md) | Журнал архитектурных решений |
 | [docs/domain/event-storming.md](docs/domain/event-storming.md) | Модель предметной области: события, контексты, агрегаты, единый язык |
+| [docs/architecture/async-decisions.md](docs/architecture/async-decisions.md) | Решения по асинхронному взаимодействию (ЛР 6А) |
+| [docs/architecture/deployment-notes.md](docs/architecture/deployment-notes.md) | Три числа образа, уязвимости, откат (ЛР 6Б) |
+| [docs/runbooks/async.md](docs/runbooks/async.md) | Инструкция: асинхронная часть |
+| [docs/runbooks/deploy.md](docs/runbooks/deploy.md) | Инструкция: развёртывание и откат |
+| [docs/runbooks/troubleshooting.md](docs/runbooks/troubleshooting.md) | Инструкция: разбор неполадок |
 | [docs/architecture/README.md](docs/architecture/README.md) | Диаграммы: контекст, контейнеры, сценарий, модель данных |
 | [docs/architecture/data-notes.md](docs/architecture/data-notes.md) | ЛР 4А: расхождения схемы с моделью, планы запросов, расширяй-затем-сжимай |
 | [docs/api/resources.md](docs/api/resources.md) | Ресурсы и операции REST API |
+| [docs/api/consumer-expectations.md](docs/api/consumer-expectations.md) | Ожидания потребителя: что клиент ждёт от API и что не использует (ЛР 8) |
+| [frontend/README.md](frontend/README.md) | Клиентское приложение: устройство, команды, решения |
 | [docs/customer-journey-map.md](docs/customer-journey-map.md) | Карты пути клиента: боли и возможности |
 | [docs/user-story-map.md](docs/user-story-map.md) | Карта историй, позвоночник MVP, бэклог MoSCoW |
 | [docs/roadmap.md](docs/roadmap.md) | Вехи семестра и правила сдачи курса |

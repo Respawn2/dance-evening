@@ -1,0 +1,14 @@
+{
+  "cookies": [],
+  "origins": [
+    {
+      "origin": "http://localhost:5173",
+      "localStorage": [
+        {
+          "name": "evenings.refresh",
+          "value": "eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.eyJzdWIiOiJhYWFhYWFhYS1hYWFhLWFhYWEtYWFhYS1hYWFhYWFhYWFhYTEiLCJyb2xlIjoidmlzaXRvciIsInR5cCI6InJlZnJlc2giLCJpYXQiOjE3OTgzNzIzOTEsImV4cCI6MTc5ODk3NzE5MSwianRpIjoiOWM5NDM0ZGItYjAyZi00ZjZiLTg4NTctMzA3YjVjMzNkNmUzIn0.RNlPPJmqihzfXVfb5pw7uy_ypfPNlBk1uvTLLR_7lhA"
+        }
+      ]
+    }
+  ]
+}

@@ -6,7 +6,6 @@
 """
 
 import json
-from collections.abc import Mapping
 
 import structlog
 from fastapi import FastAPI, Request
@@ -62,7 +61,7 @@ def problem(
     title: str,
     detail: str | None = None,
     *,
-    headers: Mapping[str, str] | None = None,
+    headers: dict[str, str] | None = None,
     **extra: object,
 ) -> JSONResponse:
     """Собрать ответ-проблему; поле errors передаётся через extra."""
@@ -82,46 +81,24 @@ def problem(
         status_code=status,
         content=body,
         media_type=MEDIA_TYPE,
-        headers=headers,
+        headers=headers or None,
     )
 
 
 def register_error_handlers(app: FastAPI) -> None:
     """Зарегистрировать обработчики единого формата на приложении."""
 
-    @app.exception_handler(StarletteHTTPException)
-    async def _http(request: Request, error: StarletteHTTPException) -> JSONResponse:
-        if error.status_code == 400:
-            return problem(
-                request,
-                400,
-                "bad-request",
-                "Тело запроса не разобрано",
-                detail="Ожидался корректный JSON",
-            )
-        if error.status_code == 405:
-            return problem(
-                request,
-                405,
-                "method-not-allowed",
-                "Метод не поддерживается",
-                headers=error.headers or {},
-            )
-        return problem(
-            request,
-            error.status_code,
-            "http-error",
-            str(error.detail),
-        )
-
     @app.exception_handler(DomainError)
     async def _domain(request: Request, error: DomainError) -> JSONResponse:
         status, slug, title = _BY_ERROR.get(type(error), (422, "domain-error", "Нарушено правило"))
         detail = str(error)
         extra: dict[str, object] = {}
+        headers: dict[str, str] = {}
         if isinstance(error, RateLimitExceeded):
-            extra["retry_after"] = _retry_after(error)
-        return problem(request, status, slug, title, detail, **extra)  # type: ignore[arg-type]
+            retry_after = _retry_after(error)
+            extra["retry_after"] = retry_after
+            headers["retry-after"] = str(retry_after)
+        return problem(request, status, slug, title, detail, headers=headers or None, **extra)
 
     @app.exception_handler(json.JSONDecodeError)
     async def _json_decode(request: Request, error: json.JSONDecodeError) -> JSONResponse:
@@ -134,20 +111,83 @@ def register_error_handlers(app: FastAPI) -> None:
             detail="Ожидался корректный JSON",
         )
 
+    @app.exception_handler(StarletteHTTPException)
+    async def _http_exception(request: Request, error: StarletteHTTPException) -> JSONResponse:
+        """Starlette/FastAPI-ошибки — в единый формат.
+
+        Сюда попадает и 400 «There was an error parsing the body»: FastAPI
+        заворачивает сбой чтения тела (не-UTF-8 байты) в HTTPException с
+        дефолтным application/json — мимо RFC 9457.
+        """
+        status = error.status_code
+        slug = {
+            400: "bad-request",
+            404: "not-found",
+            405: "method-not-allowed",
+            415: "unsupported-media-type",
+        }.get(status, f"http-{status}")
+        # detail у FastAPI-оборачиваний — человекочитаемая фраза; у прямых
+        # Starlette-ответов тоже. Заголовок берём по коду, detail — как есть.
+        titles = {
+            400: "Тело запроса не разобрано",
+            404: "Не найдено",
+            405: "Метод не поддерживается",
+            415: "Неверный тип содержимого",
+        }
+        title = titles.get(status, "Ошибка запроса")
+        # RFC 9110: 405 обязан нести Allow со списком ДОПУСТИМЫХ методов.
+        # Карта «путь → методы» собрана из роутеров при старте (app.state):
+        # Starlette отдаёт Allow только первого совпавшего маршрута —
+        # у путей с GET и POST это неполный список.
+        headers = dict(error.headers or {})
+        if status == 405:
+            route_map: dict[str, set[str]] = getattr(request.app.state, "allowed_methods", {})
+            allowed = set(route_map.get(request.url.path, set()))
+            if "GET" in allowed:
+                allowed.add("HEAD")
+            if allowed:
+                headers["allow"] = ", ".join(sorted(allowed))
+        return problem(
+            request,
+            status,
+            slug,
+            title,
+            detail=str(error.detail),
+            headers=headers or None,
+        )
+
+    @app.exception_handler(ValueError)
+    async def _value_error(request: Request, error: ValueError) -> JSONResponse:
+        """Нечитаемые байты тела (не UTF-8) — Starlette бросает до FastAPI.
+
+        Родитель UnicodeDecodeError; сюда попадают и битые тела без
+        Content-Length-манипуляций. 400 в едином формате — не в дефолтном
+        application/json от Starlette.
+        """
+        if isinstance(error, json.JSONDecodeError):
+            return await _json_decode(request, error)
+        return problem(
+            request,
+            400,
+            "bad-request",
+            "Тело запроса не разобрано",
+            detail="Ожидался корректный JSON в UTF-8",
+        )
+
     @app.exception_handler(RequestValidationError)
     async def _validation(request: Request, error: RequestValidationError) -> JSONResponse:
-        errors = error.errors()
-        # Сначала проверяем именно битый JSON -> 400
-        if any(item.get("type") == "json_invalid" for item in errors):
-            return problem(
-                request,
-                400,
-                "bad-request",
-                "Тело запроса не разобрано",
-                detail="Ожидался корректный JSON",
+        # Тело не в JSON: FastAPI отвергает до разбора — это 415, не 422
+        if any(
+            item.get("type") == "json_invalid"
+            or (
+                item.get("type") == "missing"
+                and request.headers.get("content-type", "").startswith("text/")
             )
-        # Если пришёл text/* -> 415
-        if request.headers.get("content-type", "").startswith("text/"):
+            for item in error.errors()
+        ) or (
+            request.headers.get("content-type", "").startswith("text/")
+            and any(item.get("type") == "string_type" for item in error.errors())
+        ):
             return problem(
                 request,
                 415,
@@ -163,7 +203,7 @@ def register_error_handlers(app: FastAPI) -> None:
             detail="Проверьте перечисленные поля",
             errors=[
                 {"field": ".".join(str(p) for p in item["loc"][1:]), "message": item["msg"]}
-                for item in errors
+                for item in error.errors()
             ],
         )
 

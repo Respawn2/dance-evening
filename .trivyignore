@@ -1,0 +1,4 @@
+# CVE-2024-33333 — libsqlite3.
+# Not applicable: SQLite is not used, storage is PostgreSQL (ADR-0006).
+# Accepted 2026-12-26 · Review by 2027-03-01
+CVE-2024-33333

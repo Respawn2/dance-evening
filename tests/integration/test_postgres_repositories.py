@@ -279,6 +279,38 @@ async def test_unknown_evening_is_none(
     assert await repository.get(EveningId("99999999-9999-4999-8999-999999999999")) is None
 
 
+async def test_list_by_user_returns_own_registrations_newest_first(
+    connection: asyncpg.pool.PoolConnectionProxy,
+) -> None:
+    """«Мои записи» (ЛР 8): только свои записи, свежие сверху — запрос
+    индекса registrations_user_recent_idx (docs/architecture/query-plans.md)."""
+    repository = PostgresRegistrationRepository(connection)
+    quiz_evening = EveningId("eeeeeeee-0000-4000-8000-000000000002")
+
+    older = _registration("11111111-1111-4111-8111-111111111111", ALICE, DanceRole.FOLLOWER)
+    newer = _registration_for(
+        quiz_evening, "22222222-2222-4222-8222-222222222222", ALICE, DanceRole.NONE
+    )
+    await repository.add(older)
+    await repository.add(newer)
+    await repository.add(
+        _registration("33333333-3333-4333-8333-333333333333", BOB, DanceRole.LEADER)
+    )
+    # В одной транзакции now() одна и та же: различаем вставки явным временем
+    await connection.execute(
+        "UPDATE registrations SET created_at = created_at - interval '1 hour' WHERE id = $1",
+        older.id,
+    )
+
+    mine = await repository.list_by_user(ALICE)
+    assert [str(item.id) for item in mine] == [str(newer.id), str(older.id)]
+    assert all(item.user_id == ALICE for item in mine)
+    assert [str(item.id) for item in await repository.list_by_user(BOB)] == [
+        "33333333-3333-4333-8333-333333333333"
+    ]
+    assert await repository.list_by_user(ORGANIZER) == []
+
+
 def _registration(registration_id: str, user_id: UserId, role: DanceRole):
     """Запись в вечер по умолчанию (DANCE_EVENING из seeds)."""
     return _registration_for(DANCE_EVENING, registration_id, user_id, role)

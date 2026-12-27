@@ -19,7 +19,7 @@ jobs:
     timeout-minutes: 10
     steps:
       - name: Получить код
-        uses: actions/checkout@v4
+        uses: actions/checkout@v5
       - name: Установить markdownlint-cli2
         run: npm install --global markdownlint-cli2
       - name: Проверить Markdown
@@ -31,7 +31,7 @@ jobs:
     timeout-minutes: 10
     steps:
       - name: Получить код
-        uses: actions/checkout@v4
+        uses: actions/checkout@v5
       - name: Установить yamllint
         run: python3 -m pip install yamllint
       - name: Проверить YAML
@@ -43,7 +43,7 @@ jobs:
     timeout-minutes: 10
     steps:
       - name: Получить код
-        uses: actions/checkout@v4
+        uses: actions/checkout@v5
       - name: Проверить документы
         run: python3 scripts/check_docs.py
 
@@ -53,7 +53,7 @@ jobs:
     timeout-minutes: 10
     steps:
       - name: Получить код
-        uses: actions/checkout@v4
+        uses: actions/checkout@v5
       - name: Обязательные разделы в каждой записи
         run: |
           set -euo pipefail
@@ -87,7 +87,11 @@ jobs:
     timeout-minutes: 15
     steps:
       - name: Получить код
-        uses: actions/checkout@v4
+        uses: actions/checkout@v5
+      - name: Установить Node.js
+        uses: actions/setup-node@v5
+        with:
+          node-version: '22'
       - name: Отрисовать каждую диаграмму
         run: |
           set -euo pipefail
@@ -95,11 +99,24 @@ jobs:
           failed=0
           for file in docs/**/*.mmd; do
             echo "== $file"
-            docker run --rm -v "$PWD:/data" minlag/mermaid-cli \
-              -i "/data/$file" -o "/tmp/$(basename "$file").svg" \
+            npx --yes @mermaid-js/mermaid-cli -i "$file" -o "/tmp/$(basename "$file").svg" \
               || { echo "НЕ ОТРИСОВЫВАЕТСЯ: $file"; failed=1; }
           done
           exit $failed
+
+  async-boundary:
+    name: Граница асинхронной части
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - name: Получить код
+        uses: actions/checkout@v5
+      - name: Клиенты брокера и кеша не проникают в предметную логику
+        run: |
+          if grep -rn "aio_pika\|redis\." src/evenings/domain src/evenings/services; then
+            echo "Клиенты брокера и кеша не должны проникать в предметную логику"
+            exit 1
+          fi
 
   backend:
     name: "Код: формат, типы, тесты"
@@ -107,9 +124,9 @@ jobs:
     timeout-minutes: 15
     steps:
       - name: Получить код
-        uses: actions/checkout@v4
+        uses: actions/checkout@v5
       - name: Установить uv
-        uses: astral-sh/setup-uv@v5
+        uses: astral-sh/setup-uv@v6
         with:
           enable-cache: true
       - name: Поставить Python и зависимости по uv.lock
@@ -141,9 +158,9 @@ jobs:
     timeout-minutes: 10
     steps:
       - name: Получить код
-        uses: actions/checkout@v4
+        uses: actions/checkout@v5
       - name: Установить uv
-        uses: astral-sh/setup-uv@v5
+        uses: astral-sh/setup-uv@v6
         with:
           enable-cache: true
       - name: Поставить Python и зависимости по uv.lock
@@ -153,7 +170,7 @@ jobs:
       - name: Описание соответствует реализации
         run: uv run pytest tests/contract/test_openapi_contract.py -q
       - name: Права и формат ошибок
-        run: uv run pytest tests/unit/test_authorisation.py tests/unit/test_registrations_api.py -q
+        run: uv run pytest tests/unit/test_authorisation.py tests/unit/test_registrations_api.py tests/unit/test_consumer_expectations_api.py -q
       - name: Ответы соответствуют схемам (schemathesis)
         run: |
           # Сервис и база: docker compose, далее прогон по контракту
@@ -162,9 +179,8 @@ jobs:
           uv run alembic upgrade head
           psql "$DATABASE_URL" -v ON_ERROR_STOP=1 -f seeds/01_users.sql -f seeds/02_evenings.sql
           uv run schemathesis run docs/api/openapi.yaml \
-            --url http://localhost:8080 --checks all \
-            --exclude-checks allow_header_conformance,positive_data_acceptance \
-            --max-examples=30
+            --url http://localhost:8080 --checks all --max-examples=30
+          docker compose down -v
         env:
           DATABASE_URL: postgresql://evenings:evenings@localhost:5432/evenings
 
@@ -190,9 +206,9 @@ jobs:
       DATABASE_URL: postgresql://evenings:evenings@localhost:5432/evenings
     steps:
       - name: Получить код
-        uses: actions/checkout@v4
+        uses: actions/checkout@v5
       - name: Установить uv
-        uses: astral-sh/setup-uv@v5
+        uses: astral-sh/setup-uv@v6
         with:
           enable-cache: true
       - name: Поставить Python и зависимости по uv.lock
@@ -230,9 +246,9 @@ jobs:
       INTEGRATION_DATABASE_URL: postgresql://evenings:evenings@localhost:5432/evenings
     steps:
       - name: Получить код
-        uses: actions/checkout@v4
+        uses: actions/checkout@v5
       - name: Установить uv
-        uses: astral-sh/setup-uv@v5
+        uses: astral-sh/setup-uv@v6
         with:
           enable-cache: true
       - name: Поставить Python и зависимости по uv.lock
@@ -248,30 +264,15 @@ jobs:
     name: Образ контейнера
     runs-on: ubuntu-latest
     timeout-minutes: 15
-    services:
-      postgres:
-        image: postgres:17-alpine
-        env:
-          POSTGRES_USER: evenings
-          POSTGRES_PASSWORD: evenings
-          POSTGRES_DB: evenings
-        ports:
-          - 5432:5432
-        options: >-
-          --health-cmd "pg_isready -U evenings"
-          --health-interval 5s
-          --health-timeout 5s
-          --health-retries 10
     steps:
       - name: Получить код
-        uses: actions/checkout@v4
+        uses: actions/checkout@v5
       - name: Собрать образ
         run: docker build -t evenings:ci .
       - name: Контейнер отвечает на /health
         run: |
           docker run -d --name probe \
-            --add-host host.docker.internal:host-gateway \
-            -e DATABASE_URL=postgresql://evenings:evenings@host.docker.internal:5432/evenings \
+            -e DATABASE_URL=postgresql://b:b@localhost:5432/b \
             -p 8080:8080 evenings:ci
           for i in $(seq 1 20); do
             curl -fsS http://localhost:8080/health && break || sleep 1
@@ -285,7 +286,7 @@ jobs:
     timeout-minutes: 10
     steps:
       - name: Получить код
-        uses: actions/checkout@v4
+        uses: actions/checkout@v5
       - name: Каждое имя из глоссария есть в коде
         run: |
           set -euo pipefail
@@ -317,3 +318,87 @@ jobs:
             fi
           done
           exit $failed
+
+  frontend:
+    name: Проверки клиентской части (ЛР 8)
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    defaults:
+      run:
+        working-directory: frontend
+    steps:
+      - name: Получить код
+        uses: actions/checkout@v5
+      - name: Установить Node.js
+        uses: actions/setup-node@v5
+        with:
+          node-version: '22'
+          cache: npm
+          cache-dependency-path: frontend/package-lock.json
+      - name: Поставить зависимости по package-lock.json
+        run: npm ci
+      - name: Порождённые схемы совпадают с описанием API
+        run: |
+          npm run schemas
+          git diff --exit-code src/api/schemas.js \
+            || { echo "Запустите npm run schemas и закоммитьте результат"; exit 1; }
+      - name: Линтер
+        run: npm run lint
+      - name: Формат
+        run: npm run format:check
+      - name: Компонентные тесты
+        run: npm run test
+      - name: Сборка
+        run: npm run build
+      - name: Вставка разметки из данных запрещена
+        run: |
+          if grep -rn 'v-html' src/; then
+            echo "v-html даёт межсайтовое внедрение кода"
+            exit 1
+          fi
+
+  frontend-e2e:
+    name: Сквозные сценарии и контракт потребителя (ЛР 8)
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - name: Получить код
+        uses: actions/checkout@v5
+      - name: Установить Node.js
+        uses: actions/setup-node@v5
+        with:
+          node-version: '22'
+      - name: Поднять окружение
+        run: |
+          docker compose up -d --build
+          for i in $(seq 1 40); do curl -fsS localhost:8080/health && break || sleep 2; done
+          # В свежей базе нет таблиц: сначала миграции, затем демо-данные
+          docker compose exec -T api alembic upgrade head
+          docker compose exec -T db psql -U evenings -d evenings -v ON_ERROR_STOP=1 \
+            < seeds/01_users.sql
+          docker compose exec -T db psql -U evenings -d evenings -v ON_ERROR_STOP=1 \
+            < seeds/02_evenings.sql
+      - name: Поставить зависимости клиента
+        run: cd frontend && npm ci
+      - name: "Контрактные тесты: ожидания потребителя против поставщика"
+        run: cd frontend && npm run test:contract
+        env:
+          API_BASE_URL: http://localhost:8080
+          TEST_PASSWORD: ${{ secrets.TEST_PASSWORD || 'dance-evening-2026' }}
+      - name: Сквозные сценарии против собранного клиента за nginx
+        run: cd frontend && npx playwright install --with-deps chromium && npm run test:e2e
+        env:
+          BASE_URL: http://localhost:3001
+          API_BASE_URL: http://localhost:8080
+          TEST_PASSWORD: ${{ secrets.TEST_PASSWORD || 'dance-evening-2026' }}
+      - name: Доступность
+        run: cd frontend && npm run test:a11y
+        env:
+          BASE_URL: http://localhost:3001
+          TEST_PASSWORD: ${{ secrets.TEST_PASSWORD || 'dance-evening-2026' }}
+      - name: Отчёт сквозных тестов при падении
+        if: failure()
+        uses: actions/upload-artifact@v4
+        with:
+          name: playwright-report
+          path: frontend/playwright-report/

@@ -27,16 +27,16 @@ _INSERT = """
 """
 
 _SELECT_ANNOUNCED = """
-    SELECT id, organizer_id, category, title, venue_name, starts_at, ends_at, capacity,
-           price_leader_rub, price_follower_rub, status
+    SELECT id, organizer_id, category, title, venue_name, starts_at, ends_at,
+           capacity, price_leader_rub, price_follower_rub, status
       FROM evenings
      WHERE status = 'announced' AND ($1::text IS NULL OR category = $1)
      ORDER BY starts_at
 """
 
 _SELECT = """
-    SELECT id, organizer_id, category, title, venue_name, starts_at, ends_at, capacity,
-           price_leader_rub, price_follower_rub, status
+    SELECT id, organizer_id, category, title, venue_name, starts_at, ends_at,
+           capacity, price_leader_rub, price_follower_rub, status
       FROM evenings
      WHERE id = $1
 """
@@ -45,6 +45,7 @@ _SELECT = """
 def _row_to_evening(row: asyncpg.Record) -> Evening:
     return Evening(
         id=EveningId(str(row["id"])),
+        # Организатор — из строки базы: нужен ответу GET (organizer_id, uuid)
         organizer_id=UserId(str(row["organizer_id"])),
         category=EveningCategory(row["category"]),
         title=row["title"],

@@ -2,7 +2,8 @@
 
 from datetime import datetime
 
-from evenings.domain.models import RegistrationId, UserId
+from evenings.domain.events import DomainEvent
+from evenings.domain.models import RegistrationId
 
 
 class FixedClock:
@@ -26,18 +27,18 @@ class SequentialIds:
         return RegistrationId(f"r-{self._counter}")
 
 
-class SpyNotifier:
-    """Spy: records calls so that the test can assert on them."""
+class SpyEventBus:
+    """Spy: records published events so the test can assert on them (ЛР 6А)."""
 
     def __init__(self) -> None:
-        self.notified: list[tuple[UserId, RegistrationId]] = []
+        self.published: list[object] = []
 
-    def registration_created(self, user_id: UserId, registration_id: RegistrationId) -> None:
-        self.notified.append((user_id, registration_id))
+    async def publish(self, event: DomainEvent) -> None:
+        self.published.append(event)
 
 
-class FailingNotifier:
-    """Stub for the failure path: the channel is unavailable (AC-10.2)."""
+class FailingEventBus:
+    """Stub for the failure path: the broker is down (AC-10.2, ЛР 6А)."""
 
-    def registration_created(self, user_id: UserId, registration_id: RegistrationId) -> None:
-        raise RuntimeError("notification channel is down")
+    async def publish(self, event: DomainEvent) -> None:
+        raise RuntimeError("broker is down")

@@ -1,0 +1,33 @@
+flowchart TB
+    dev["Машина разработчика<br/><i>Compose: сборка на месте</i>"]
+    gh["GitHub Actions<br/><i>проверки · сборка · проверка на уязвимости</i>"]
+    reg[("Реестр ghcr.io<br/><i>образы, метки sha-…</i>")]
+
+    subgraph stand["Учебный стенд: одна машина"]
+        api["api<br/><i>образ evenings:sha-…</i><br/>1 CPU · 512 МБ"]
+        worker["worker<br/><i>тот же образ, другая команда</i><br/>0,5 CPU · 256 МБ"]
+        db[("db · PostgreSQL 17<br/>512 МБ · том pgdata")]
+        cache[("cache · Valkey 8<br/>256 МБ · том cachedata")]
+        broker[("broker · RabbitMQ 4<br/>512 МБ · том brokerdata")]
+        mail["mailpit<br/><i>почта-заглушка, порт не опубликован</i><br/>128 МБ"]
+    end
+
+    dev -->|"push"| gh
+    gh -->|"выкладка проверенного образа"| reg
+    gh -.->|"Deploy вручную, по SSH:<br/>pull · миграции · up -d"| api
+    reg -->|"pull по метке sha-…"| api
+    reg -->|"тот же образ"| worker
+    api --> db
+    api --> cache
+    api --> broker
+    broker --> worker
+    worker --> db
+    worker --> cache
+    worker -->|"SMTP"| mail
+
+    classDef ext fill:#F1F3F6,stroke:#5B6472,color:#16202E
+    classDef sys fill:#FBF0EC,stroke:#E2603A,color:#16202E
+    classDef store fill:#ECF6F4,stroke:#3E9E8F,color:#16202E
+    class dev,gh,reg,mail ext
+    class api,worker sys
+    class db,cache,broker store

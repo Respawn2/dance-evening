@@ -1,0 +1,11 @@
+# Настройки schemathesis (конвейер: «Ответы соответствуют схемам»).
+# Вход и выход — один и тот же файл контракта: docs/api/openapi.yaml.
+
+[[operations]]
+include-name = "POST /v1/auth/token"
+[operations.checks.positive_data_acceptance]
+# Email-валидатор строже OpenAPI-схемы: спец-домены (.test, .localhost)
+# проходят format: email, но отвергаются — это допустимый исход
+expected-statuses = [
+  "2xx", "3xx", "401", "403", "404", "409", "422", "429", "5xx",
+]

@@ -56,6 +56,10 @@ def settings() -> Settings:
         database_url=TEST_DATABASE_URL,  # type: ignore[arg-type]
         use_database=False,  # быстрые HTTP-тесты: хранилище в памяти
         jwt_secret=TEST_JWT_SECRET,  # type: ignore[arg-type]
+        # ЛР 6А: адреса брокера и кеша фиктивны — публикация при
+        # use_database=False не выполняется, api не подключается к брокеру
+        broker_url="amqp://test:test@broker:5672/",  # type: ignore[arg-type]
+        cache_url="redis://cache:6379/0",  # type: ignore[arg-type]
     )
 
 
