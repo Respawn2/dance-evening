@@ -184,7 +184,7 @@ jobs:
             --url http://localhost:8080 --checks all --max-examples=30
           docker compose down -v
         env:
-          DATABASE_URL: postgresql://evenings:evenings@localhost:5432/evenings
+          DATABASE_URL: postgresql://evenings:evenings@localhost:5433/evenings
           BROKER_URL: amqp://evenings:evenings@localhost:5672/
           CACHE_URL: redis://localhost:6379/0
 
