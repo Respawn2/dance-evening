@@ -10,6 +10,7 @@ export default defineConfig({
   },
   test: {
     environment: 'jsdom',
+    setupFiles: ['tests/unit/setup.js'],
     include: ['tests/unit/**/*.test.js', 'tests/contract/**/*.test.js'],
     testTimeout: 15_000,
   },

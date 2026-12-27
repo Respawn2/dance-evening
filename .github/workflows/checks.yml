@@ -99,7 +99,9 @@ jobs:
           failed=0
           for file in docs/**/*.mmd; do
             echo "== $file"
-            npx --yes @mermaid-js/mermaid-cli -i "$file" -o "/tmp/$(basename "$file").svg" \
+            npx --yes @mermaid-js/mermaid-cli \
+              -p .github/puppeteer-config.json \
+              -i "$file" -o "/tmp/$(basename "$file").svg" \
               || { echo "НЕ ОТРИСОВЫВАЕТСЯ: $file"; failed=1; }
           done
           exit $failed
@@ -183,6 +185,8 @@ jobs:
           docker compose down -v
         env:
           DATABASE_URL: postgresql://evenings:evenings@localhost:5432/evenings
+          BROKER_URL: amqp://evenings:evenings@localhost:5672/
+          CACHE_URL: redis://localhost:6379/0
 
   migrations:
     name: Миграции (ЛР 4А)
@@ -204,6 +208,8 @@ jobs:
           --health-retries 10
     env:
       DATABASE_URL: postgresql://evenings:evenings@localhost:5432/evenings
+      BROKER_URL: amqp://evenings:evenings@localhost:5672/
+      CACHE_URL: redis://localhost:6379/0
     steps:
       - name: Получить код
         uses: actions/checkout@v5
@@ -244,6 +250,8 @@ jobs:
           --health-retries 10
     env:
       INTEGRATION_DATABASE_URL: postgresql://evenings:evenings@localhost:5432/evenings
+      BROKER_URL: amqp://evenings:evenings@localhost:5672/
+      CACHE_URL: redis://localhost:6379/0
     steps:
       - name: Получить код
         uses: actions/checkout@v5
@@ -273,6 +281,8 @@ jobs:
         run: |
           docker run -d --name probe \
             -e DATABASE_URL=postgresql://b:b@localhost:5432/b \
+            -e BROKER_URL=amqp://b:b@localhost:5672/ \
+            -e CACHE_URL=redis://localhost:6379/0 \
             -p 8080:8080 evenings:ci
           for i in $(seq 1 20); do
             curl -fsS http://localhost:8080/health && break || sleep 1

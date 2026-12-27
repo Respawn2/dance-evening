@@ -8,16 +8,16 @@
 
 ## Команды
 
-| Команда | Что делает |
+| Команда                                | Что делает                                                                                                                      |
 | -------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------- |
-| `npm run dev` | сервер разработки на `http://localhost:5173`; обращения к `/api` перенаправляются на `http://localhost:8080` (`vite.config.js`) |
-| `npm run schemas` | порождает `src/api/schemas.js` из описания API; после изменения `openapi.yaml` результат коммитится |
-| `npm run lint`, `npm run format:check` | ESLint (`--max-warnings 0`) и Prettier |
-| `npm run test` | компонентные тесты (Vitest, jsdom) — без сервиса |
-| `npm run test:contract` | ожидания потребителя против работающего сервиса (`API_BASE_URL`, по умолчанию `http://localhost:8080`) |
-| `npm run test:e2e` | сквозные сценарии Playwright |
-| `npm run test:a11y` | автоматическая проверка доступности (axe, WCAG 2.1 A и AA) |
-| `npm run build` | сборка в `dist/` |
+| `npm run dev`                          | сервер разработки на `http://localhost:5173`; обращения к `/api` перенаправляются на `http://localhost:8080` (`vite.config.js`) |
+| `npm run schemas`                      | порождает `src/api/schemas.js` из описания API; после изменения `openapi.yaml` результат коммитится                             |
+| `npm run lint`, `npm run format:check` | ESLint (`--max-warnings 0`) и Prettier                                                                                          |
+| `npm run test`                         | компонентные тесты (Vitest, jsdom) — без сервиса                                                                                |
+| `npm run test:contract`                | ожидания потребителя против работающего сервиса (`API_BASE_URL`, по умолчанию `http://localhost:8080`)                          |
+| `npm run test:e2e`                     | сквозные сценарии Playwright                                                                                                    |
+| `npm run test:a11y`                    | автоматическая проверка доступности (axe, WCAG 2.1 A и AA)                                                                      |
+| `npm run build`                        | сборка в `dist/`                                                                                                                |
 
 Сквозные сценарии по умолчанию поднимают сервер разработки сами; против
 собранного клиента за nginx задаётся `BASE_URL=http://localhost:3001`.
