@@ -43,6 +43,8 @@ def _generated_paths() -> set[str]:
         log_level="warning",
         app_version="0.0.0-test",
         database_url="postgresql://test:test@localhost:5432/test",  # type: ignore[arg-type]
+        broker_url="amqp://test:test@broker:5672/",  # type: ignore[arg-type]
+        cache_url="redis://cache:6379/0",  # type: ignore[arg-type]
         use_database=False,
         jwt_secret="test-secret-not-for-production",  # type: ignore[arg-type]
     )

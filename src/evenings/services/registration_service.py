@@ -12,6 +12,12 @@ from evenings.domain.errors import (
     RegistrationNotActive,
     RegistrationNotFound,
 )
+from evenings.domain.events import (
+    DomainEvent,
+    RegistrationCancelled,
+    RegistrationCreated,
+    RegistrationWithdrawn,
+)
 from evenings.domain.models import (
     EveningCategory,
     Registration,
@@ -23,7 +29,7 @@ from evenings.domain.models import (
 )
 from evenings.domain.rules import RegistrationPolicy
 from evenings.ports.clock import Clock, IdGenerator
-from evenings.ports.notifier import Notifier
+from evenings.ports.event_bus import EventBus
 from evenings.ports.repository import EveningRepository, RegistrationRepository
 
 PolicyFor = Callable[[EveningCategory], RegistrationPolicy]
@@ -35,6 +41,11 @@ class RegistrationService:
     Методы хранилищ асинхронные (ЛР 4А): обращение к базе — ожидание,
     а не вычисление; сценарий ждёт вместе с ними, не зная о транзакции —
     её границу держит корень композиции (UnitOfWork, ADR-0006).
+
+    С ЛР 6А уведомление — не часть сценария: публикуется факт, доставка —
+    задача отдельного процесса (events, ADR-0003). Было в ЛР 3Б:
+    прямой вызов Notifier внутри транзакции; его отказ приходилось
+    проглатывать — теперь структура делает это ненужным.
     """
 
     def __init__(
@@ -43,14 +54,14 @@ class RegistrationService:
         registrations: RegistrationRepository,
         clock: Clock,
         ids: IdGenerator,
-        notifier: Notifier,
+        events: EventBus,
         policy_for: PolicyFor,
     ) -> None:
         self._evenings = evenings
         self._registrations = registrations
         self._clock = clock
         self._ids = ids
-        self._notifier = notifier
+        self._events = events
         self._policy_for = policy_for
 
     async def create(self, request: RegistrationRequest) -> Registration:
@@ -77,7 +88,19 @@ class RegistrationService:
             created_at=now,
         )
         await self._registrations.add(registration)
-        await self._notify(registration)
+        # Было в ЛР 3Б: self._notifier.registration_created(...)
+        # Стало: публикуется факт; доставка — задача обработчика
+        await self._events.publish(
+            RegistrationCreated(
+                event_id=RegistrationCreated.new_id(),
+                occurred_at=now,
+                registration_id=registration.id,
+                evening_id=registration.evening_id,
+                user_id=registration.user_id,
+                starts_at=evening.interval.starts_at,
+                ends_at=evening.interval.ends_at,
+            )
+        )
 
         structlog.get_logger().info(
             "registration_created",
@@ -85,16 +108,6 @@ class RegistrationService:
             evening_id=registration.evening_id,
         )
         return registration
-
-    async def _notify(self, registration: Registration) -> None:
-        """AC-10.2: отказ доставки не отказывает запись — уведомление не часть агрегата."""
-        try:
-            await self._notifier.registration_created(registration.user_id, registration.id)
-        except Exception:
-            structlog.get_logger().warning(
-                "registration_notification_failed",
-                registration_id=registration.id,
-            )
 
     async def cancel(
         self,
@@ -132,6 +145,37 @@ class RegistrationService:
         )
         cancelled = dataclasses.replace(registration, status=new_status)
         await self._registrations.update(cancelled)
+        # Отмена и снятие — два вида события, не одно с признаком (ЛР 2Б):
+        # очередь сброса кеша привязывается к каждому по ключу,
+        # а обработчик оповещений снимание различает по ключу тоже
+        if evening is not None:
+            occurred_at = self._clock.now()
+            if new_status is RegistrationStatus.WITHDRAWN:
+                await self._events.publish(
+                    RegistrationWithdrawn(
+                        event_id=DomainEvent.new_id(),
+                        occurred_at=occurred_at,
+                        registration_id=registration.id,
+                        evening_id=registration.evening_id,
+                        user_id=registration.user_id,
+                        starts_at=evening.interval.starts_at,
+                        ends_at=evening.interval.ends_at,
+                        reason=reason or "",
+                        withdrawn_by=requester_id,
+                    )
+                )
+            else:
+                await self._events.publish(
+                    RegistrationCancelled(
+                        event_id=DomainEvent.new_id(),
+                        occurred_at=occurred_at,
+                        registration_id=registration.id,
+                        evening_id=registration.evening_id,
+                        user_id=registration.user_id,
+                        starts_at=evening.interval.starts_at,
+                        ends_at=evening.interval.ends_at,
+                    )
+                )
         structlog.get_logger().info(
             "registration_cancelled",
             registration_id=str(registration.id),

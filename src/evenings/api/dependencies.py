@@ -20,9 +20,10 @@ from evenings.adapters.in_memory_evening_repository import InMemoryEveningReposi
 from evenings.adapters.in_memory_registration_repository import (
     InMemoryRegistrationRepository,
 )
-from evenings.adapters.logging_notifier import LoggingNotifier
 from evenings.adapters.pool import UnitOfWork
 from evenings.adapters.system_clock import SystemClock, UuidIdGenerator
+from evenings.domain.events import DomainEvent
+from evenings.ports.event_bus import EventBus
 from evenings.services.policies import policy_for
 from evenings.services.registration_service import RegistrationService
 
@@ -47,16 +48,31 @@ class MemoryStore:
         return None
 
 
-def registration_service(store: MemoryStore | UnitOfWork) -> RegistrationService:
-    """Сценарий на репозиториях хранилища: форма общая, реализация — дело выбора."""
+def registration_service(
+    store: MemoryStore | UnitOfWork, events: EventBus | None = None
+) -> RegistrationService:
+    """Сценарий на репозиториях хранилища: форма общая, реализация — дело выбора.
+
+    events — шина для сценария: событие публикуется после фиксации
+    транзакции (AfterCommitEventBus, ЛР 6А), поэтому передаётся
+    отложенная шина, а не брокер. Без шины (None) — публикация
+    в никуда: быстрые тесты без брокера.
+    """
     return RegistrationService(
         evenings=store.evenings_repository,
         registrations=store.registrations_repository,
         clock=SystemClock(),
         ids=UuidIdGenerator(),
-        notifier=LoggingNotifier(),
+        events=events if events is not None else _NullEventBus(),
         policy_for=policy_for,
     )
+
+
+class _NullEventBus:
+    """Публикация в никуда: сценарий не требует брокера (быстрые тесты)."""
+
+    async def publish(self, event: DomainEvent) -> None:
+        return None
 
 
 class StoreFactory:

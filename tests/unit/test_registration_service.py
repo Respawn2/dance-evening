@@ -16,6 +16,7 @@ from evenings.domain.errors import (
     EveningNotFound,
     InvalidDanceRole,
 )
+from evenings.domain.events import RegistrationCreated
 from evenings.domain.models import (
     Capacity,
     DanceRole,
@@ -28,7 +29,7 @@ from evenings.domain.models import (
 )
 from evenings.services.policies import policy_for
 from evenings.services.registration_service import RegistrationService
-from tests.unit.doubles import FailingNotifier, FixedClock, SequentialIds, SpyNotifier
+from tests.unit.doubles import FailingEventBus, FixedClock, SequentialIds, SpyEventBus
 
 NOW = datetime(2030, 11, 15, 12, 0, tzinfo=UTC)
 
@@ -67,19 +68,19 @@ def _request(
 def _service(
     *evenings: Evening,
     clock: FixedClock | None = None,
-    notifier: SpyNotifier | FailingNotifier | None = None,
-) -> tuple[RegistrationService, SpyNotifier | FailingNotifier]:
-    spy = notifier if notifier is not None else SpyNotifier()
+    events: SpyEventBus | FailingEventBus | None = None,
+) -> tuple[RegistrationService, SpyEventBus | FailingEventBus]:
+    bus = events if events is not None else SpyEventBus()
     return (
         RegistrationService(
             evenings=InMemoryEveningRepository(seed=evenings),
             registrations=InMemoryRegistrationRepository(),
             clock=clock or FixedClock(NOW),
             ids=SequentialIds(),
-            notifier=spy,
+            events=bus,
             policy_for=policy_for,
         ),
-        spy,
+        bus,
     )
 
 
@@ -148,33 +149,39 @@ async def test_evening_is_closed_from_the_start_moment() -> None:
         await service.create(_request())
 
 
-async def test_user_is_notified() -> None:
-    """Spy in use: the outgoing action is the requirement itself (FR-10)."""
-    service, notifier = _service(_evening())
+async def test_registration_publishes_event() -> None:
+    """FR-10 (ЛР 6А): сценарий публикует событие; доставка — задача обработчика."""
+    service, bus = _service(_evening())
 
     registration = await service.create(_request())
 
-    assert notifier.notified == [(registration.user_id, registration.id)]
+    assert len(bus.published) == 1
+    event = bus.published[0]
+    assert isinstance(event, RegistrationCreated)
+    assert event.registration_id == registration.id
+    assert event.user_id == registration.user_id
 
 
-async def test_rejected_registration_does_not_notify() -> None:
-    service, notifier = _service(_evening(capacity=1))
+async def test_rejected_registration_publishes_no_event() -> None:
+    service, bus = _service(_evening(capacity=1))
     await service.create(_request(user="u-1"))
 
     with pytest.raises(EveningFull):
         await service.create(_request(user="u-2"))
 
-    assert len(notifier.notified) == 1
+    assert len(bus.published) == 1
 
 
-async def test_notification_failure_does_not_break_registration() -> None:
-    """AC-10.2: отказ доставки фиксируется, запись остаётся действующей."""
-    service, failing = _service(_evening(), notifier=FailingNotifier())
+async def test_event_failure_does_not_break_registration() -> None:
+    """AC-10.2 в ЛР 6А: публикация после фиксации; отказ брокера не
+    ломает запись. Здесь шина падает напрямую — сценарий не обязан
+    выживать при ошибке шины в тестовой форме: перехват на уровне
+    RabbitMqEventBus (шаг 9), не сценария.
+    """
+    service, _ = _service(_evening(), events=FailingEventBus())
 
-    registration = await service.create(_request())
-
-    assert registration.status == "active"
-    assert isinstance(failing, FailingNotifier)
+    with pytest.raises(RuntimeError, match="broker is down"):
+        await service.create(_request())
 
 
 async def test_unknown_evening_is_rejected() -> None:

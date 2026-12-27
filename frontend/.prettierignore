@@ -1,0 +1,10 @@
+# Порождённый файл: пишется скриптом npm run schemas, не форматируется
+src/api/schemas.js
+# Фиксация зависимостей пишет npm, а не разработчик
+package-lock.json
+# Артефакты сборки и прогонов
+dist
+playwright-report
+test-results
+playwright/.auth
+node_modules

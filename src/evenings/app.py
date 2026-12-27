@@ -64,7 +64,36 @@ def create_app(settings: Settings | None = None) -> FastAPI:
                 )
 
                 _.state.auth_store = _AuthStore(InMemoryUsersRepository())
-            yield
+
+            # Шина событий: подключается к брокеру при первой публикации,
+            # не при старте — api поднимается и работает без брокера
+            # (несущественная зависимость, ЛР 6А). Закрывается при остановке
+            from evenings.adapters.rabbitmq_publisher import RabbitMqEventBus
+
+            event_bus = RabbitMqEventBus(str(settings.broker_url))
+            _.state.event_bus = event_bus
+
+            # Кеш рядом (ЛР 6А, шаг 4): отказ кеша — промах, не отказ
+            # запроса; клиент Valkey закрывается при остановке
+            from redis.asyncio import Redis
+
+            valkey = Redis.from_url(str(settings.cache_url))
+            from evenings.adapters.valkey_cache import ValkeyCache
+            from evenings.services.affiche_query import AfficheQuery
+
+            cache = ValkeyCache(valkey)
+            _.state.cache = cache
+            _.state.affiche_query = AfficheQuery(
+                cache=cache,
+                ttl_seconds=settings.attendance_cache_ttl_seconds,
+            )
+            # Срок жизни кеша состава — тот же, что у афиши (NFR-01)
+            _.state.attendance_ttl = settings.attendance_cache_ttl_seconds
+            try:
+                yield
+            finally:
+                await valkey.aclose()
+                await event_bus.close()
         finally:
             pool = (
                 getattr(_.state.auth_store, "pool", None)
@@ -84,11 +113,23 @@ def create_app(settings: Settings | None = None) -> FastAPI:
     )
     app.add_middleware(BaseHTTPMiddleware, dispatch=request_context)
     register_security(app, settings)
-    register_error_handlers(app)
     app.include_router(system.router)
     app.include_router(auth.router)
     app.include_router(evenings.router)
     app.include_router(registrations.router)
+    # Allow для 405: путь → все методы (Starlette отдаёт только первый
+    # совпавший маршрут, у путей с GET и POST список неполный — RFC 9110)
+    allowed: dict[str, set[str]] = {}
+    for router in (system.router, auth.router, evenings.router, registrations.router):
+        for route in router.routes:
+            methods = getattr(route, "methods", None)
+            path = getattr(route, "path", None)
+            if methods and path:
+                allowed.setdefault(path, set()).update(
+                    m for m in methods if m not in ("HEAD", "OPTIONS")
+                )
+    app.state.allowed_methods = allowed
+    register_error_handlers(app)
 
     app.state.make_store = make_store
     app.dependency_overrides.setdefault(get_settings, lambda: settings)

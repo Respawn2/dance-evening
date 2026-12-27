@@ -43,8 +43,20 @@ class RegistrationRepository(Protocol):
 
     async def count_active(self, evening_id: EveningId) -> int: ...
 
+    async def list_by_user(self, user_id: UserId) -> list[Registration]:
+        """Все записи пользователя, свежие сверху — «Мои записи» (ЛР 8).
+
+        Запрос потребителя: до появления клиента операции не было, хотя
+        индекс registrations_user_recent_idx (миграция 0004) ждал её.
+        """
+        ...
+
 
 class UsersRepository(Protocol):
     """Чтение пользователей для входа (ЛР 4Б); запись — только сидами."""
 
     async def find_by_email(self, email: str) -> User | None: ...
+
+    async def find_by_id(self, user_id: UserId) -> User | None:
+        """Для обработчика оповещений (ЛР 6А): адрес по идентификатору."""
+        ...

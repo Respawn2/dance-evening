@@ -3,7 +3,7 @@
 from functools import lru_cache
 from typing import Literal
 
-from pydantic import Field, PostgresDsn, SecretStr
+from pydantic import AmqpDsn, Field, PostgresDsn, RedisDsn, SecretStr
 from pydantic_settings import BaseSettings, SettingsConfigDict
 
 LogLevel = Literal["debug", "info", "warning", "error"]
@@ -50,6 +50,25 @@ class Settings(BaseSettings):
             "NFR-04 в этом режиме не выполняется и не проверяется"
         ),
     )
+
+    # ЛР 6А: адреса брокера и кеша — обязательные настройки без значений
+    # по умолчанию, по той же причине, что DATABASE_URL в ЛР 3А: неверный
+    # адрес должен остановить запуск, а не всплыть посреди работы.
+    broker_url: AmqpDsn
+    cache_url: RedisDsn
+
+    # Почта — несущественная зависимость, пользуется только обработчик.
+    # Значения по умолчанию — решение, а не небрежность: ошибка в адресе
+    # не мешает запуску ни api, ни worker; она проявится временным отказом
+    # отправки, повторами и очередью отказов (шаг 7) — ровно тем
+    # поведением, которое строит эта работа
+    smtp_host: str = "mailpit"
+    smtp_port: int = Field(default=1025, ge=1, le=65535)
+
+    notification_max_attempts: int = Field(default=3, ge=1, le=10)
+    attendance_cache_ttl_seconds: int = Field(default=5, ge=0, le=300)
+    processed_events_ttl_hours: int = Field(default=24, ge=1, le=168)
+    processing_lease_seconds: int = Field(default=60, ge=10, le=600)
 
 
 @lru_cache

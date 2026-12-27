@@ -26,3 +26,27 @@ build/
 *.log
 .env
 .schemathesis/
+
+# Клиентская часть: отчёты прогонов и состояние входа для сценариев
+frontend/test-results/
+frontend/playwright-report/
+frontend/playwright/.auth/
+
+# Python
+*.egg-info/
+.eggs/
+.uv/
+
+# Node / фронтенд
+frontend/node_modules/
+frontend/coverage/
+frontend/.vite/
+
+# Playwright (на любой глубине)
+**/playwright/.auth/
+**/test-results/
+**/playwright-report/
+
+# Локальные env-файлы
+.env.*
+!.env.example

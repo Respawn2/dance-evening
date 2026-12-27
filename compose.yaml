@@ -1,22 +1,40 @@
+# Окружение разработки: семь служб (шесть — ЛР 6А, шаг 1; клиент — ЛР 8).
+# Полный разбор — docs/architecture/async-decisions.md.
 name: evenings
+
+x-app: &app
+  build:
+    context: .
+    args:
+      APP_VERSION: ${APP_VERSION:-0.0.0-dev}
+  environment: &app-env
+    ENVIRONMENT: ${ENVIRONMENT:-development}
+    LOG_LEVEL: ${LOG_LEVEL:-info}
+    DATABASE_URL: postgresql://evenings:evenings@db:5432/evenings
+    CACHE_URL: redis://cache:6379/0
+    BROKER_URL: amqp://evenings:evenings@broker:5672/
+    SMTP_HOST: mailpit
+    SMTP_PORT: 1025
 
 services:
   api:
-    build:
-      context: .
-      args:
-        APP_VERSION: ${APP_VERSION:-0.0.0-dev}
+    <<: *app                 # build и environment — из x-app, своё не дублируем
     ports:
       - "8080:8080"
-    environment:
-      DATABASE_URL: postgresql://evenings:evenings@db:5432/evenings
-      LOG_LEVEL: ${LOG_LEVEL:-info}
-      ENVIRONMENT: ${ENVIRONMENT:-development}
-      PORT: 8080
     depends_on:
-      db:
-        condition: service_healthy
-    restart: unless-stopped
+      db: {condition: service_healthy}
+      # Брокер и кеш несущественны (6А.2.7): только порядок запуска.
+      # service_healthy сделал бы их существенными по настройке окружения
+      cache: {condition: service_started}
+      broker: {condition: service_started}
+
+  worker:
+    <<: *app                 # тот же образ, те же BROKER_URL и CACHE_URL
+    command: ["python", "-m", "evenings.workers.notifier"]
+    depends_on:
+      db: {condition: service_healthy}
+      cache: {condition: service_healthy}   # хранилище отметок дедупликации
+      broker: {condition: service_healthy}   # без брокера нечего потреблять
 
   db:
     image: postgres:17-alpine
@@ -25,7 +43,7 @@ services:
       POSTGRES_PASSWORD: evenings
       POSTGRES_DB: evenings
     ports:
-      - "5432:5432"
+      - "5433:5432"
     volumes:
       - pgdata:/var/lib/postgresql/data
     healthcheck:
@@ -35,5 +53,49 @@ services:
       retries: 10
       start_period: 5s
 
+  broker:
+    image: rabbitmq:4-management-alpine
+    environment:
+      RABBITMQ_DEFAULT_USER: evenings
+      RABBITMQ_DEFAULT_PASS: evenings
+    ports:
+      - "15672:15672"        # панель управления: только для разработки
+    volumes:
+      - brokerdata:/var/lib/rabbitmq
+    healthcheck:
+      test: ["CMD", "rabbitmq-diagnostics", "-q", "check_running"]
+      interval: 5s
+      timeout: 5s
+      retries: 12
+      start_period: 20s      # RabbitMQ поднимается медленнее базы
+
+  cache:
+    image: valkey/valkey:8-alpine
+    command: ["valkey-server", "--appendonly", "yes"]  # для processed:*, не для кеша
+    volumes:
+      - cachedata:/data
+    healthcheck:
+      test: ["CMD", "valkey-cli", "ping"]
+      interval: 3s
+      timeout: 3s
+      retries: 10
+
+  mailpit:
+    image: axllent/mailpit:v1.18
+    ports:
+      - "8025:8025"          # пойманные письма в браузере: только разработка
+
+  frontend:
+    build:
+      context: ./frontend
+      args:
+        VITE_API_BASE_URL: /api   # относительный адрес: образ не привязан к среде
+    ports:
+      - "3001:80"
+    depends_on:
+      api: {condition: service_started}   # nginx перенаправляет /api по имени api
+
 volumes:
   pgdata:
+  brokerdata:
+  cachedata:

@@ -122,13 +122,7 @@ paths:
           description: Страница афиши
           content:
             application/json:
-              schema:
-                type: object
-                required: [items]
-                properties:
-                  items:
-                    type: array
-                    items: {$ref: '#/components/schemas/EveningSummary'}
+              schema: {$ref: '#/components/schemas/EveningsPage'}
               example:
                 items:
                   - id: eeeeeeee-0000-4000-8000-000000000001
@@ -140,6 +134,7 @@ paths:
                     status: announced
                     price_leader_rub: 700
                     price_follower_rub: 500
+        '415': {$ref: '#/components/responses/UnsupportedMediaType'}
         '422': {$ref: '#/components/responses/Validation'}
     post:
       tags: [evenings]
@@ -183,6 +178,7 @@ paths:
                 capacity: 40
                 price_leader_rub: 700
                 price_follower_rub: 500
+                allowed_dance_roles: [leader, follower]
         '401': {$ref: '#/components/responses/Unauthorized'}
         '403': {$ref: '#/components/responses/Forbidden'}
         '409':
@@ -210,6 +206,10 @@ paths:
         FR-02, FR-07. Публичная страница вечера: текущая цена дефицитной роли
         входит в ответ — отдельной операции цены нет, иначе цена и состав
         смогли бы разойтись (решение resources.md).
+
+        allowed_dance_roles — какие роли в паре примет запись (добавлено по
+        требованию потребителя, ЛР 8): клиент строит по нему форму записи и
+        не держит копию таблицы категорий. Пусто у нетанцевальных категорий.
       parameters:
         - $ref: '#/components/parameters/EveningId'
       responses:
@@ -230,6 +230,7 @@ paths:
                 capacity: 40
                 price_leader_rub: 700
                 price_follower_rub: 500
+                allowed_dance_roles: [leader, follower]
         '404': {$ref: '#/components/responses/NotFound'}
         '422': {$ref: '#/components/responses/Validation'}
 
@@ -294,6 +295,8 @@ paths:
                 user_id: aaaaaaaa-aaaa-aaaa-aaaa-aaaaaaaaaaa1
                 dance_role: follower
                 status: active
+                evening_title: Бачата в баре «Ленинград»
+                evening_starts_at: '2030-12-05T17:00:00Z'
         '200':
           description: Повтор ключа идемпотентности с тем же телом — та же запись.
           content:
@@ -305,6 +308,8 @@ paths:
                 user_id: aaaaaaaa-aaaa-aaaa-aaaa-aaaaaaaaaaa1
                 dance_role: follower
                 status: active
+                evening_title: Бачата в баре «Ленинград»
+                evening_starts_at: '2030-12-05T17:00:00Z'
         '401': {$ref: '#/components/responses/Unauthorized'}
         '404': {$ref: '#/components/responses/NotFound'}
         '409':
@@ -331,8 +336,34 @@ paths:
                     request_id: 3f1c8a92-7b44-4c1e-9d22-5a8e1f0c3b77
         '400': {$ref: '#/components/responses/BadRequest'}
         '415': {$ref: '#/components/responses/UnsupportedMediaType'}
-        '405': {$ref: '#/components/responses/MethodNotAllowed'}
         '422': {$ref: '#/components/responses/Validation'}
+
+  /v1/registrations:
+    get:
+      tags: [registrations]
+      operationId: listRegistrations
+      summary: Мои записи
+      description: |
+        Добавлено по требованию потребителя (ЛР 8): без операции клиенту
+        нечего было показать в списке и нечего было отменять. Записи
+        посетителя из маркера, свежие сверху, с названием и началом вечера —
+        чтобы список не требовал по запросу на каждую запись.
+      responses:
+        '200':
+          description: Записи посетителя
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/RegistrationsPage'}
+              example:
+                items:
+                  - id: 11111111-1111-4111-8111-111111111111
+                    evening_id: eeeeeeee-0000-4000-8000-000000000001
+                    user_id: aaaaaaaa-aaaa-aaaa-aaaa-aaaaaaaaaaa1
+                    dance_role: follower
+                    status: active
+                    evening_title: Бачата в баре «Ленинград»
+                    evening_starts_at: '2030-12-05T17:00:00Z'
+        '401': {$ref: '#/components/responses/Unauthorized'}
 
   /v1/registrations/{registration_id}/cancellation:
     post:
@@ -364,6 +395,8 @@ paths:
                 user_id: aaaaaaaa-aaaa-aaaa-aaaa-aaaaaaaaaaa1
                 dance_role: follower
                 status: cancelled
+                evening_title: Бачата в баре «Ленинград»
+                evening_starts_at: '2030-12-05T17:00:00Z'
         '401': {$ref: '#/components/responses/Unauthorized'}
         '404': {$ref: '#/components/responses/NotFound'}
         '409':
@@ -379,7 +412,6 @@ paths:
                 request_id: 3f1c8a92-7b44-4c1e-9d22-5a8e1f0c3b77
         '400': {$ref: '#/components/responses/BadRequest'}
         '415': {$ref: '#/components/responses/UnsupportedMediaType'}
-        '405': {$ref: '#/components/responses/MethodNotAllowed'}
         '422': {$ref: '#/components/responses/Validation'}
 components:
 
@@ -431,19 +463,21 @@ components:
       type: object
       required: [email, password]
       properties:
-        email: {type: string, format: email, maxLength: 320}
+        email:
+          type: string
+          format: email
+          maxLength: 320
+          # Спец-домены (.test, .localhost, 0.0.0.0) и однобуквенная
+          # метка отвергаются почтовым валидатором — не считаем их валидными
+          pattern: '^[A-Za-z0-9._%+-]+@(?!-)[A-Za-z0-9-]+\.[A-Za-z]{2,}$'
         password: {type: string, minLength: 8, maxLength: 128}
 
     TokenPair:
       type: object
       required: [access_token, refresh_token, expires_in]
       properties:
-        access_token:
-          type: string
-          description: Маркер доступа, 15 минут.
-        refresh_token:
-          type: string
-          description: Обновляющий маркер, 7 дней.
+        access_token: {type: string, description: "Маркер доступа, 15 минут."}
+        refresh_token: {type: string, description: "Обновляющий маркер, 7 дней."}
         expires_in:
           type: integer
           description: Срок маркера доступа в секундах (900).
@@ -473,6 +507,15 @@ components:
         status: {type: string, enum: [announced, running, finished, cancelled]}
         price_leader_rub: {type: integer, minimum: 0}
         price_follower_rub: {type: integer, minimum: 0}
+
+    EveningsPage:
+      type: object
+      description: Страница афиши; именована по требованию потребителя (ЛР 8) — клиент проверяет ответ по имени схемы.
+      required: [items]
+      properties:
+        items:
+          type: array
+          items: {$ref: '#/components/schemas/EveningSummary'}
 
     AttendanceCounts:
       type: object
@@ -516,10 +559,30 @@ components:
       allOf:
         - $ref: '#/components/schemas/EveningSummary'
         - type: object
-          required: [organizer_id, capacity]
+          required: [organizer_id, capacity, allowed_dance_roles]
           properties:
             organizer_id: {type: string, format: uuid}
             capacity: {type: integer, minimum: 1}
+            allowed_dance_roles:
+              type: array
+              description: |
+                Роли в паре, которые примет запись; пусто у нетанцевальных
+                категорий. Добавлено по требованию потребителя (ЛР 8):
+                клиент строит форму записи по этому полю. Обязательное: без
+                него форму не построить, а образы api и клиента выкладываются
+                вместе.
+              items: {type: string, enum: [leader, follower]}
+              examples: [[leader, follower], []]
+              maxItems: 2
+
+    RegistrationsPage:
+      type: object
+      description: «Мои записи»; именована по требованию потребителя (ЛР 8).
+      required: [items]
+      properties:
+        items:
+          type: array
+          items: {$ref: '#/components/schemas/RegistrationResponse'}
 
     RegistrationResponse:
       type: object
@@ -533,6 +596,16 @@ components:
           enum: [leader, follower, null]
           description: Роль в паре; null для нетанцевальных категорий.
         status: {type: string, enum: [active, confirmed, cancelled, withdrawn, arrived, no_show]}
+        evening_title:
+          type: string
+          maxLength: 200
+          description: |
+            Название вечера — добавлено по требованию потребителя (ЛР 8):
+            подтверждение и список показывают его без второго запроса.
+        evening_starts_at:
+          type: string
+          format: date-time
+          description: Начало вечера — добавлено по требованию потребителя (ЛР 8).
 
     CreateRegistrationRequest:
       type: object
@@ -623,22 +696,6 @@ components:
             title: Неверный тип содержимого
             status: 415
             instance: /v1/auth/token
-            request_id: 3f1c8a92-7b44-4c1e-9d22-5a8e1f0c3b77
-
-    MethodNotAllowed:
-      description: Метод не поддерживается для этого пути.
-      headers:
-        Allow:
-          description: Разрешённые методы.
-          schema: {type: string}
-      content:
-        application/problem+json:
-          schema: {$ref: '#/components/schemas/Problem'}
-          example:
-            type: https://api.evenings.example/problems/method-not-allowed
-            title: Метод не поддерживается
-            status: 405
-            instance: /v1/evenings
             request_id: 3f1c8a92-7b44-4c1e-9d22-5a8e1f0c3b77
 
     TooManyRequests:

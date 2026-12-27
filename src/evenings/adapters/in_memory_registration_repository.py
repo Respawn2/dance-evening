@@ -75,3 +75,8 @@ class InMemoryRegistrationRepository:
             if registration.evening_id == evening_id
             and registration.status is RegistrationStatus.ACTIVE
         )
+
+    async def list_by_user(self, user_id: UserId) -> list[Registration]:
+        """Как в базе: свежие сверху, при равном времени — поздние вставки первыми."""
+        mine = [r for r in self._registrations if r.user_id == user_id]
+        return sorted(mine, key=lambda r: (r.created_at, r.place_no), reverse=True)

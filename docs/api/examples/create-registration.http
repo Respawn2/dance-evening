@@ -22,6 +22,15 @@ Content-Type: application/json
 
 { "dance_role": "follower" }
 
+### Мои записи (добавлено по требованию потребителя, ЛР 8)
+# 200: записи посетителя из маркера, свежие сверху, с названием и началом вечера
+GET {{base}}/v1/registrations
+Authorization: Bearer {{access_token}}
+
+### Страница вечера (открыто, без маркера)
+# 200: цены, вместимость и allowed_dance_roles — какие роли примет запись
+GET {{base}}/v1/evenings/eeeeeeee-0000-4000-8000-000000000001
+
 ### Состав «Кто идёт» (открыто, без маркера)
 # 200: счётчики leaders/followers/total и участники с ролями
 GET {{base}}/v1/evenings/eeeeeeee-0000-4000-8000-000000000001/attendance

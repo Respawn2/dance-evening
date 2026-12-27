@@ -10,6 +10,12 @@ _SELECT = """
      WHERE lower(email) = lower($1)
 """
 
+_SELECT_BY_ID = """
+    SELECT id, email, nickname, role, password_hash
+      FROM users
+     WHERE id = $1
+"""
+
 
 class PostgresUsersRepository:
     """Реализация UsersRepository поверх пула или соединения asyncpg.
@@ -23,6 +29,11 @@ class PostgresUsersRepository:
 
     async def find_by_email(self, email: str) -> User | None:
         row = await self._pool.fetchrow(_SELECT, email)
+        return _row_to_user(row) if row is not None else None
+
+    async def find_by_id(self, user_id: UserId) -> User | None:
+        """Для обработчика оповещений (ЛР 6А): адрес письма по идентификатору."""
+        row = await self._pool.fetchrow(_SELECT_BY_ID, user_id)
         return _row_to_user(row) if row is not None else None
 
 
